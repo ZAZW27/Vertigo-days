@@ -31,6 +31,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
   DateTime _selectedDate = DateTime.now();
   int _dateDirection = 1;
   final _inputController = TextEditingController();
+  final _scrollController = ScrollController();
+  bool _snappingHeader = false;
   bool _hasText = false;
   bool _lookingUpOnline = false;
   bool _lookupCancelled = false;
@@ -58,7 +60,36 @@ class _DiaryScreenState extends State<DiaryScreen> {
   void dispose() {
     _inputController.removeListener(_onInputChanged);
     _inputController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  bool _handleHeaderScrollEnd(ScrollEndNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (_snappingHeader || !_scrollController.hasClients) return false;
+    const snapRange =
+        RemahDateWheel.expandedHeight - RemahDateWheel.collapsedHeight;
+    final offset = _scrollController.offset;
+    if (offset > 0.5 && offset < snapRange - 0.5) {
+      final target = offset >= snapRange * 0.5 ? snapRange : 0.0;
+      _snappingHeader = true;
+      Future.microtask(() async {
+        if (!mounted || !_scrollController.hasClients) {
+          _snappingHeader = false;
+          return;
+        }
+        try {
+          await _scrollController.animateTo(
+            target,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          );
+        } finally {
+          _snappingHeader = false;
+        }
+      });
+    }
+    return false;
   }
 
   Future<void> _onInputChanged() async {
@@ -621,70 +652,98 @@ class _DiaryScreenState extends State<DiaryScreen> {
     final waterGoal = settings?.waterGoalGlasses ?? 8;
     final totals = _totals;
 
-    return Column(
-      children: [
-        RemahDateWheel(
-          selectedDate: _selectedDate,
-          onSelectDate: _selectDate,
-          onOpenCalendar: _pickDate,
-          daySummaries: _daySummaries,
-          overGoalDates: _overGoalDates,
-          trailing: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              RemahTapScale(
-                onTap: () {
-                  Navigator.of(context).push(
-                    RemahPageRoute(builder: (_) => SummaryScreen(db: widget.db)),
-                  );
-                },
-                haptic: true,
-                child: const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: Icon(
-                    Icons.bar_chart_rounded,
-                    color: RemahColors.text,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 2),
-              RemahTapScale(
-                onTap: _openExercisePicker,
-                haptic: true,
-                child: const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: ExerciseGlyph(
-                    kind: ExerciseIconKind.barbell,
-                    color: RemahColors.text,
-                    size: 22,
-                  ),
-                ),
-              ),
-            ],
+    final midItems = <Widget>[
+      _buildCaloriesCard(totals, kcalGoal),
+      const SizedBox(height: 8),
+      _buildMacrosCard(totals, carbsGoal, proteinGoal, fatGoal),
+      const SizedBox(height: 8),
+      _buildWaterCard(waterGoal),
+      const SizedBox(height: 14),
+      if (_entries.isEmpty)
+        _buildEmptyDiaryState()
+      else
+        ..._entries.map(
+          (e) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _buildEntryCard(e, kcalGoal),
           ),
         ),
+    ];
+
+    return Column(
+      children: [
         Expanded(
-          child: RemahFadeSlideSwitcher(
-            direction: _dateDirection,
-            child: ListView(
-              key: ValueKey(_dateKey),
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              children: [
-                _buildCaloriesCard(totals, kcalGoal),
-                const SizedBox(height: 8),
-                _buildMacrosCard(totals, carbsGoal, proteinGoal, fatGoal),
-                const SizedBox(height: 8),
-                _buildWaterCard(waterGoal),
-                const SizedBox(height: 14),
-                if (_entries.isEmpty)
-                  _buildEmptyDiaryState()
-                else
-                  ..._entries.map(
-                    (e) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _buildEntryCard(e, kcalGoal),
+          child: NotificationListener<ScrollEndNotification>(
+            onNotification: _handleHeaderScrollEnd,
+            child: CustomScrollView(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _DiaryDateHeaderDelegate(
+                    selectedDate: _selectedDate,
+                    onSelectDate: _selectDate,
+                    onOpenCalendar: _pickDate,
+                    daySummaries: _daySummaries,
+                    overGoalDates: _overGoalDates,
+                    primaryAction: RemahTapScale(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          RemahPageRoute(
+                            builder: (_) => SummaryScreen(db: widget.db),
+                          ),
+                        );
+                      },
+                      haptic: true,
+                      child: const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: Icon(
+                          Icons.bar_chart_rounded,
+                          color: RemahColors.text,
+                        ),
+                      ),
+                    ),
+                    secondaryAction: RemahTapScale(
+                      onTap: _openExercisePicker,
+                      haptic: true,
+                      child: const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: ExerciseGlyph(
+                          kind: ExerciseIconKind.barbell,
+                          color: RemahColors.text,
+                          size: 22,
+                        ),
+                      ),
                     ),
                   ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  sliver: SliverToBoxAdapter(
+                    child: RemahFadeSlideSwitcher(
+                      direction: _dateDirection,
+                      child: Column(
+                        key: ValueKey(_dateKey),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: midItems,
+                      ),
+                    ),
+                  ),
+                ),
+                // Guarantee days with few/no entries can still scroll smoothly
+                // all the way into Row mode without bouncing or jumping.
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: SizedBox.shrink(),
+                ),
+                const SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: RemahDateWheel.expandedHeight -
+                        RemahDateWheel.collapsedHeight +
+                        16,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1507,5 +1566,58 @@ class _EditGramsDialogState extends State<_EditGramsDialog> {
         ),
       ],
     );
+  }
+}
+
+class _DiaryDateHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _DiaryDateHeaderDelegate({
+    required this.selectedDate,
+    required this.onSelectDate,
+    required this.onOpenCalendar,
+    required this.daySummaries,
+    required this.overGoalDates,
+    required this.primaryAction,
+    required this.secondaryAction,
+  });
+
+  final DateTime selectedDate;
+  final ValueChanged<DateTime> onSelectDate;
+  final VoidCallback onOpenCalendar;
+  final Map<String, String> daySummaries;
+  final Set<String> overGoalDates;
+  final Widget primaryAction;
+  final Widget secondaryAction;
+
+  @override
+  double get maxExtent => RemahDateWheel.expandedHeight;
+
+  @override
+  double get minExtent => RemahDateWheel.collapsedHeight;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final range = maxExtent - minExtent;
+    final progress = range > 0 ? (shrinkOffset / range).clamp(0.0, 1.0) : 0.0;
+    return RemahDateWheel(
+      selectedDate: selectedDate,
+      onSelectDate: onSelectDate,
+      onOpenCalendar: onOpenCalendar,
+      collapseProgress: progress,
+      daySummaries: daySummaries,
+      overGoalDates: overGoalDates,
+      primaryAction: primaryAction,
+      secondaryAction: secondaryAction,
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _DiaryDateHeaderDelegate oldDelegate) {
+    return oldDelegate.selectedDate != selectedDate ||
+        oldDelegate.daySummaries != daySummaries ||
+        oldDelegate.overGoalDates != overGoalDates;
   }
 }

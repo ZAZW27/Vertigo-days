@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,28 +8,35 @@ import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 
-/// Compact diagonal circular wheel date header:
-/// - Upper-left: editorial drop-cap date ("T" large + larger readable tail, auto-scaled
-///   so it never overflows into the circles) + "Dec 2026" underneath.
-/// - Natural 1:1 scroll direction: dragging down pulls earlier dates down into focus;
-///   dragging up pulls later dates up into focus.
-/// - Larger center gold circle (52px) with progressive size & opacity falloff outward.
-/// - Brief daily summary right beside each past & selected circle.
+/// Scroll-driven date header that morphs smoothly between:
+/// - WHEEL MODE (collapseProgress == 0.0): diagonal circular date wheel with
+///   per-day brief summaries ("No logs", kcal), drop-cap title, Today/date pill,
+///   and two stacked top-right action buttons.
+/// - ROW MODE (collapseProgress == 1.0): compact top bar (title + Today/date
+///   pill + two horizontal action buttons) above a centered, horizontally
+///   scrollable full-week row of circular date chips with no descriptions.
 class RemahDateWheel extends StatefulWidget {
   const RemahDateWheel({
     super.key,
     required this.selectedDate,
     required this.onSelectDate,
     required this.onOpenCalendar,
-    this.trailing,
+    this.collapseProgress = 0.0,
+    this.primaryAction,
+    this.secondaryAction,
     this.overGoalDates = const {},
     this.daySummaries = const {},
   });
 
+  static const double expandedHeight = 154.0;
+  static const double collapsedHeight = 100.0;
+
   final DateTime selectedDate;
   final ValueChanged<DateTime> onSelectDate;
   final VoidCallback onOpenCalendar;
-  final Widget? trailing;
+  final double collapseProgress;
+  final Widget? primaryAction;
+  final Widget? secondaryAction;
   final Set<String> overGoalDates;
   final Map<String, String> daySummaries;
 
@@ -53,7 +61,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     _lastHapticDay = _wheelPos.round();
     _snapController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 260),
     )..addListener(() {
         if (_snapAnim != null) {
           setState(() => _wheelPos = _snapAnim!.value);
@@ -100,11 +108,9 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     }
   }
 
-  void _onDragUpdate(DragUpdateDetails details) {
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
     _snapController.stop();
     const pixelsPerDay = 46.0;
-    // Natural direction: dragging down pulls upper (earlier) dates down into focus;
-    // dragging up pulls lower (later) dates up into focus.
     setState(() {
       _wheelPos -= details.delta.dy / pixelsPerDay;
     });
@@ -116,10 +122,38 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     }
   }
 
-  void _onDragEnd(DragEndDetails details) {
+  void _onVerticalDragEnd(DragEndDetails details) {
     final velocityDays = -details.velocity.pixelsPerSecond.dy / 46.0;
     final projected =
         (_wheelPos + (velocityDays * 0.14).clamp(-4.0, 4.0)).roundToDouble();
+    _animateTo(projected);
+  }
+
+  void _onHorizontalDragUpdate(
+    DragUpdateDetails details,
+    double rowSpacing,
+  ) {
+    _snapController.stop();
+    setState(() {
+      // Natural horizontal scroll: dragging left advances to later dates (+),
+      // dragging right pulls earlier dates (-) into the center.
+      _wheelPos -= details.delta.dx / rowSpacing;
+    });
+    final currentDay = _wheelPos.round();
+    if (currentDay != _lastHapticDay) {
+      _lastHapticDay = currentDay;
+      HapticFeedback.selectionClick();
+      widget.onSelectDate(_dateForOffset(currentDay));
+    }
+  }
+
+  void _onHorizontalDragEnd(
+    DragEndDetails details,
+    double rowSpacing,
+  ) {
+    final velocityDays = -details.velocity.pixelsPerSecond.dx / rowSpacing;
+    final projected =
+        (_wheelPos + (velocityDays * 0.16).clamp(-7.0, 7.0)).roundToDouble();
     _animateTo(projected);
   }
 
@@ -138,11 +172,13 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     return S.noLogs;
   }
 
-  Widget _buildDropCapTitle(String text) {
+  Widget _buildDropCapTitle(String text, {required double t}) {
     final lead = text.substring(0, 1);
     final rest = text.substring(1);
+    final leadSize = lerpDouble(24.0, 19.5, t)!;
+    final restSize = lerpDouble(15.5, 14.0, t)!;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 86),
+      constraints: BoxConstraints(maxWidth: lerpDouble(88.0, 96.0, t)!),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
@@ -153,7 +189,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
               TextSpan(
                 text: lead,
                 style: RemahTypography.title.copyWith(
-                  fontSize: 24,
+                  fontSize: leadSize,
                   height: 1.05,
                   color: RemahColors.text,
                 ),
@@ -161,7 +197,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
               TextSpan(
                 text: rest,
                 style: RemahTypography.bodyStrong.copyWith(
-                  fontSize: 15.5,
+                  fontSize: restSize,
                   height: 1.05,
                   color: RemahColors.text,
                 ),
@@ -173,227 +209,401 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     );
   }
 
+  Widget _buildTodayOrDatePill({
+    required int activeOffset,
+    required DateTime activeDate,
+  }) {
+    return RemahTapScale(
+      onTap: activeOffset != 0 ? () => _animateTo(0) : widget.onOpenCalendar,
+      haptic: true,
+      scale: 0.94,
+      child: AnimatedContainer(
+        duration: RemahMotion.medium,
+        curve: RemahMotion.easeOut,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: activeOffset != 0 ? RemahColors.accent : RemahColors.dayFill,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color:
+                activeOffset != 0 ? RemahColors.accent : RemahColors.accent32,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              activeOffset != 0
+                  ? Icons.keyboard_return_rounded
+                  : Icons.calendar_today_rounded,
+              size: 11,
+              color: activeOffset != 0 ? RemahColors.text : RemahColors.text64,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              activeOffset != 0
+                  ? S.backToToday
+                  : DateFormat('d MMM').format(activeDate),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: RemahTypography.caption.copyWith(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color:
+                    activeOffset != 0 ? RemahColors.text : RemahColors.text64,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final t = widget.collapseProgress.clamp(0.0, 1.0);
+    final curvedT = Curves.easeInOutCubic.transform(t);
     final activeOffset = _wheelPos.round();
     final activeDate = _dateForOffset(activeOffset);
     final monthYear = '${S.monthShort(activeDate.month)} ${activeDate.year}';
 
-    // 5 circles along the diagonal arc (-2, -1, 0, +1, +2)
+    // Render 9 dates (-4..+4) so Row mode shows a full week (~7 visible) plus
+    // smooth entering/exiting edges when scrolled horizontally.
+    // In Wheel mode (t == 0), offsets beyond ±2 stay at opacity 0.
     final visibleOffsets = <int>[
-      activeOffset - 2,
-      activeOffset - 1,
-      activeOffset,
-      activeOffset + 1,
-      activeOffset + 2,
+      for (int d = -4; d <= 4; d++) activeOffset + d,
     ];
 
-    const double wheelHeight = 154;
     const double centerX = 24;
     const double centerY = 32;
     const double radius = 114;
 
-    return ClipRect(
-      child: SizedBox(
-        height: wheelHeight,
-        width: double.infinity,
-        child: Stack(
-          children: [
-            // Upper-left: drop-cap date + month/year (tap opens calendar picker)
-            Positioned(
-              left: 16,
-              top: 16,
-              child: RemahTapScale(
-                onTap: widget.onOpenCalendar,
-                haptic: true,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      RemahFadeSlideSwitcher(
-                        vertical: true,
-                        child: KeyedSubtree(
-                          key: ValueKey(_primaryTitle(activeDate)),
-                          child: _buildDropCapTitle(_primaryTitle(activeDate)),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            monthYear,
-                            style: RemahTypography.label.copyWith(
-                              fontSize: 12,
-                              color: RemahColors.text64,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 16,
-                            color: RemahColors.text64,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      RemahTapScale(
-                        onTap: activeOffset != 0
-                            ? () => _animateTo(0)
-                            : widget.onOpenCalendar,
-                        haptic: true,
-                        scale: 0.94,
-                        child: AnimatedContainer(
-                          duration: RemahMotion.medium,
-                          curve: RemahMotion.easeOut,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: activeOffset != 0
-                                ? RemahColors.accent
-                                : RemahColors.dayFill,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: activeOffset != 0
-                                  ? RemahColors.accent
-                                  : RemahColors.accent32,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                activeOffset != 0
-                                    ? Icons.keyboard_return_rounded
-                                    : Icons.calendar_today_rounded,
-                                size: 11,
-                                color: activeOffset != 0
-                                    ? RemahColors.text
-                                    : RemahColors.text64,
+    final currentHeight = lerpDouble(
+      RemahDateWheel.expandedHeight,
+      RemahDateWheel.collapsedHeight,
+      t,
+    )!;
+
+    // Fade out wheel descriptions early (gone by t == 0.4)
+    final summaryFade = (1.0 - t * 2.5).clamp(0.0, 1.0);
+    // Fade in extra dates beyond the 5 wheel dates during the transition
+    final extraDatesFade = ((t - 0.15) / 0.65).clamp(0.0, 1.0);
+
+    // Clamp text scaling inside the fixed-height header so large system font
+    // sizes stay readable without overflowing circles or header bands.
+    final clampedMedia = MediaQuery.of(context).copyWith(
+      textScaler: MediaQuery.of(context)
+          .textScaler
+          .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.15),
+    );
+
+    return MediaQuery(
+      data: clampedMedia,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : MediaQuery.of(context).size.width;
+
+          // Responsive horizontal row spacing so ~7 days fit on any phone width
+          final rowSpacing = ((width - 20) / 7).clamp(42.0, 56.0);
+          final rowCenterY = RemahDateWheel.collapsedHeight - 28.0; // y = 72
+          final rowSelectedSize = (rowSpacing - 8).clamp(38.0, 44.0);
+          final rowNeighborSize = (rowSpacing - 13).clamp(33.0, 38.0);
+          final rowOuterSize = (rowSpacing - 16).clamp(30.0, 35.0);
+
+          final isRowGestureMode = t >= 0.45;
+          // Space reserved on the right for the two action buttons in Row mode
+          final rightReserved = lerpDouble(52.0, 96.0, curvedT)!;
+
+          return ClipRect(
+            child: Container(
+              height: currentHeight,
+              width: double.infinity,
+              color: RemahColors.bg,
+              child: Stack(
+                children: [
+                  // Date chips layer (glides smoothly from diagonal wheel -> horizontal row)
+                  Positioned.fill(
+                    right: isRowGestureMode ? 0 : 44,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragUpdate:
+                          isRowGestureMode ? null : _onVerticalDragUpdate,
+                      onVerticalDragEnd:
+                          isRowGestureMode ? null : _onVerticalDragEnd,
+                      onHorizontalDragUpdate: isRowGestureMode
+                          ? (d) => _onHorizontalDragUpdate(d, rowSpacing)
+                          : null,
+                      onHorizontalDragEnd: isRowGestureMode
+                          ? (d) => _onHorizontalDragEnd(d, rowSpacing)
+                          : null,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: visibleOffsets.map((offset) {
+                          final delta = offset - _wheelPos;
+                          final dist = delta.abs();
+
+                          // --- WHEEL MODE GEOMETRY (exact original) ---
+                          final angle = 0.62 + delta * 0.48;
+                          final xWheel = centerX + radius * math.cos(angle);
+                          final yWheel = centerY + radius * math.sin(angle);
+                          final d1 = dist.clamp(0.0, 1.0);
+                          final d2 = (dist - 1.0).clamp(0.0, 1.0);
+                          final sizeWheel = 56.0 - (18.0 * d1) - (12.0 * d2);
+                          final isExtraWheelDate = dist > 2.15;
+                          final opacityWheel = isExtraWheelDate
+                              ? 0.0
+                              : (1.0 - (0.14 * d1) - (0.52 * d2))
+                                  .clamp(0.28, 1.0);
+
+                          // --- ROW MODE GEOMETRY (centered full-week strip) ---
+                          final xRow = (width / 2) + delta * rowSpacing;
+                          final yRow = rowCenterY;
+                          final r1 = dist.clamp(0.0, 1.0);
+                          final r2 = (dist - 1.0).clamp(0.0, 2.0) / 2.0;
+                          final sizeRow = rowSelectedSize -
+                              ((rowSelectedSize - rowNeighborSize) * r1) -
+                              ((rowNeighborSize - rowOuterSize) * r2);
+                          final edgeFade =
+                              (1.0 - ((dist - 3.0).clamp(0.0, 1.0))).clamp(0.0, 1.0);
+                          final opacityRow =
+                              ((1.0 - 0.12 * r1 - 0.28 * r2) * edgeFade)
+                                  .clamp(0.0, 1.0);
+
+                          // --- INTERPOLATED GEOMETRY ---
+                          // Extra dates (> ±2) slide smoothly near their row slot as they fade in
+                          final startX = isExtraWheelDate
+                              ? (width / 2) + delta * (rowSpacing * 0.85)
+                              : xWheel;
+                          final startY =
+                              isExtraWheelDate ? rowCenterY + 10 : yWheel;
+                          final x = lerpDouble(startX, xRow, curvedT)!;
+                          final y = lerpDouble(startY, yRow, curvedT)!;
+                          final size = lerpDouble(
+                            isExtraWheelDate ? sizeRow * 0.85 : sizeWheel,
+                            sizeRow,
+                            curvedT,
+                          )!;
+                          final opacity = isExtraWheelDate
+                              ? opacityRow * extraDatesFade
+                              : lerpDouble(opacityWheel, opacityRow, curvedT)!;
+
+                          if (opacity <= 0.01) {
+                            return const SizedBox.shrink();
+                          }
+
+                          final isSelected = dist < 0.35;
+                          final isToday = offset == 0;
+                          final isUpcoming = offset > 0;
+                          final showSummary =
+                              !isExtraWheelDate && delta <= 0.35 && summaryFade > 0.02;
+                          final date = _dateForOffset(offset);
+                          final key = DateFormat('yyyy-MM-dd').format(date);
+                          final overGoal = widget.overGoalDates.contains(key);
+                          final maxSummaryW =
+                              (width - (x + size / 2 + 10) - 52).clamp(40.0, 150.0);
+
+                          return Positioned(
+                            left: x - size / 2,
+                            top: y - size / 2,
+                            child: Opacity(
+                              opacity: opacity,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => _animateTo(offset.toDouble()),
+                                    child: _CircularDayChip(
+                                      size: size,
+                                      weekday: S.weekdayShort(date.weekday),
+                                      day: date.day.toString(),
+                                      isSelected: isSelected,
+                                      isToday: isToday,
+                                      isUpcoming: isUpcoming,
+                                      overGoal: overGoal,
+                                    ),
+                                  ),
+                                  if (showSummary) ...[
+                                    const SizedBox(width: 10),
+                                    Opacity(
+                                      opacity: summaryFade,
+                                      child: GestureDetector(
+                                        onTap: () =>
+                                            _animateTo(offset.toDouble()),
+                                        child: SizedBox(
+                                          width: maxSummaryW,
+                                          child: Text(
+                                            _summaryFor(key, offset),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style:
+                                                RemahTypography.caption.copyWith(
+                                              fontSize: isSelected ? 12.5 : 11,
+                                              fontWeight: isSelected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                              color: isSelected
+                                                  ? RemahColors.text
+                                                  : RemahColors.text64,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                activeOffset != 0
-                                    ? S.backToToday
-                                    : DateFormat('d MMM').format(activeDate),
-                                style: RemahTypography.caption.copyWith(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: activeOffset != 0
-                                      ? RemahColors.text
-                                      : RemahColors.text64,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                            ),
+                          );
+                        }).toList(),
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ),
 
-            // Diagonal curved wheel gesture region + per-day brief summaries
-            Positioned.fill(
-              right: 44,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragUpdate: _onDragUpdate,
-                onVerticalDragEnd: _onDragEnd,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: visibleOffsets.map((offset) {
-                    final delta = offset - _wheelPos; // 0 = focal selected
-                    final dist = delta.abs();
-                    final angle = 0.62 + delta * 0.48;
-
-                    final x = centerX + radius * math.cos(angle);
-                    final y = centerY + radius * math.sin(angle);
-
-                    // Dramatic size taper: 56px center -> 38px first neighbor -> 26px outer
-                    final d1 = dist.clamp(0.0, 1.0);
-                    final d2 = (dist - 1.0).clamp(0.0, 1.0);
-                    final size = 56.0 - (18.0 * d1) - (12.0 * d2);
-
-                    // Keep first neighbors crisp (0.86), fade gently on outer (0.34)
-                    final opacity = (1.0 - (0.14 * d1) - (0.52 * d2))
-                        .clamp(0.28, 1.0);
-
-                    final isSelected = dist < 0.35;
-                    final isToday = offset == 0;
-                    final isUpcoming = offset > 0;
-                    final showSummary = delta <= 0.35;
-                    final date = _dateForOffset(offset);
-                    final key = DateFormat('yyyy-MM-dd').format(date);
-                    final overGoal = widget.overGoalDates.contains(key);
-
-                    return Positioned(
-                      left: x - size / 2,
-                      top: y - size / 2,
-                      child: Opacity(
-                        opacity: opacity,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            GestureDetector(
-                              onTap: () => _animateTo(offset.toDouble()),
-                              child: _CircularDayChip(
-                                size: size,
-                                weekday: S.weekdayShort(date.weekday),
-                                day: date.day.toString(),
-                                isSelected: isSelected,
-                                isToday: isToday,
-                                isUpcoming: isUpcoming,
-                                overGoal: overGoal,
-                              ),
-                            ),
-                            if (showSummary) ...[
-                              const SizedBox(width: 10),
-                              GestureDetector(
-                                onTap: () => _animateTo(offset.toDouble()),
-                                child: SizedBox(
-                                  width: 150,
-                                  child: Text(
-                                    _summaryFor(key, offset),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: RemahTypography.caption.copyWith(
-                                      fontSize: isSelected ? 12.5 : 11,
-                                      fontWeight: isSelected
-                                          ? FontWeight.w600
-                                          : FontWeight.w500,
-                                      color: isSelected
-                                          ? RemahColors.text
-                                          : RemahColors.text64,
+                  // Top-left header: morphs from stacked (Wheel) to compact horizontal bar (Row)
+                  Positioned(
+                    left: 16,
+                    top: lerpDouble(16.0, 8.0, curvedT)!,
+                    right: rightReserved,
+                    child: t < 0.5
+                        ? Opacity(
+                            opacity: (1.0 - (t * 1.4).clamp(0.0, 1.0))
+                                .clamp(0.25, 1.0),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                RemahTapScale(
+                                  onTap: widget.onOpenCalendar,
+                                  haptic: true,
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 2),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        RemahFadeSlideSwitcher(
+                                          vertical: true,
+                                          child: KeyedSubtree(
+                                            key: ValueKey(
+                                              _primaryTitle(activeDate),
+                                            ),
+                                            child: _buildDropCapTitle(
+                                              _primaryTitle(activeDate),
+                                              t: t,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                monthYear,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: RemahTypography.label
+                                                    .copyWith(
+                                                  fontSize: 12,
+                                                  color: RemahColors.text64,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                            const Icon(
+                                              Icons.keyboard_arrow_down_rounded,
+                                              size: 16,
+                                              color: RemahColors.text64,
+                                            ),
+                                          ],
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
+                                const SizedBox(height: 4),
+                                _buildTodayOrDatePill(
+                                  activeOffset: activeOffset,
+                                  activeDate: activeDate,
+                                ),
+                              ],
+                            ),
+                          )
+                        : Opacity(
+                            opacity: ((t - 0.45) / 0.35).clamp(0.0, 1.0),
+                            child: SizedBox(
+                              height: 36,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Flexible(
+                                    child: RemahTapScale(
+                                      onTap: widget.onOpenCalendar,
+                                      haptic: true,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.baseline,
+                                        textBaseline: TextBaseline.alphabetic,
+                                        children: [
+                                          Flexible(
+                                            child: _buildDropCapTitle(
+                                              _primaryTitle(activeDate),
+                                              t: 1.0,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Flexible(
+                                            child: Text(
+                                              monthYear,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: RemahTypography.caption
+                                                  .copyWith(
+                                                fontSize: 11.5,
+                                                color: RemahColors.text64,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _buildTodayOrDatePill(
+                                    activeOffset: activeOffset,
+                                    activeDate: activeDate,
+                                  ),
+                                ],
                               ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
+                            ),
+                          ),
+                  ),
+
+                  // Top-right action buttons: glide smoothly from vertical stack -> horizontal pair
+                  if (widget.primaryAction != null)
+                    Positioned(
+                      right: lerpDouble(8.0, 48.0, curvedT)!,
+                      top: lerpDouble(8.0, 6.0, curvedT)!,
+                      child: widget.primaryAction!,
+                    ),
+                  if (widget.secondaryAction != null)
+                    Positioned(
+                      right: 8.0,
+                      top: lerpDouble(48.0, 6.0, curvedT)!,
+                      child: widget.secondaryAction!,
+                    ),
+                ],
               ),
             ),
-
-            // Top-right trailing action (Weekly Summary)
-            if (widget.trailing != null)
-              Positioned(
-                right: 8,
-                top: 8,
-                child: widget.trailing!,
-              ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -441,11 +651,9 @@ class _CircularDayChip extends StatelessWidget {
         ? RemahColors.text48
         : RemahColors.text;
 
-    final scaleFactor = size / 56.0;
+    final scaleFactor = (size / 56.0).clamp(0.45, 1.0);
 
-    return AnimatedContainer(
-      duration: RemahMotion.fast,
-      curve: RemahMotion.easeOut,
+    return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -457,31 +665,32 @@ class _CircularDayChip extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4 * scaleFactor),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
+            padding: EdgeInsets.all(3 * scaleFactor),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
                     weekday,
                     maxLines: 1,
                     style: RemahTypography.caption.copyWith(
-                      fontSize: (9.5 * scaleFactor).clamp(6.0, 9.5),
-                      height: 1.1,
+                      fontSize: (9.5 * scaleFactor).clamp(6.5, 9.5),
+                      height: 1.05,
                       color: weekdayColor,
                     ),
                   ),
-                ),
-                Text(
-                  day,
-                  style: RemahTypography.number.copyWith(
-                    fontSize: (15.5 * scaleFactor).clamp(9.5, 15.5),
-                    height: 1.15,
-                    color: dayColor,
+                  Text(
+                    day,
+                    maxLines: 1,
+                    style: RemahTypography.number.copyWith(
+                      fontSize: (15.5 * scaleFactor).clamp(10.0, 15.5),
+                      height: 1.1,
+                      color: dayColor,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           if (overGoal)

@@ -366,6 +366,12 @@ void main() {
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Calories'), findsOneWidget);
 
+    // Scroll MID up on an empty day -> reaches Row mode without overflow
+    await tester.drag(find.text('Calories'), const Offset(0, -140));
+    await tester.pumpAndSettle();
+    expect(find.text('Calories'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
     await tester.runAsync(db.close);
   });
 }
