@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/ui/screens/sub_screens.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
-import 'package:remah/ui/widgets/remah_day_strip.dart';
+import 'package:remah/ui/widgets/remah_date_wheel.dart';
 
 class DiaryScreen extends StatefulWidget {
   const DiaryScreen({super.key, required this.db});
@@ -17,6 +18,7 @@ class DiaryScreen extends StatefulWidget {
 
 class _DiaryScreenState extends State<DiaryScreen> {
   DateTime _selectedDate = DateTime.now();
+  int _dateDirection = 1;
   final _inputController = TextEditingController();
   bool _hasText = false;
 
@@ -37,14 +39,15 @@ class _DiaryScreenState extends State<DiaryScreen> {
     super.dispose();
   }
 
-  String _formatHeaderDate(DateTime d) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final target = DateTime(d.year, d.month, d.day);
-    if (target == today) return 'Today';
-    if (target == today.subtract(const Duration(days: 1))) return 'Yesterday';
-    if (target == today.add(const Duration(days: 1))) return 'Tomorrow';
-    return DateFormat('EEE, d MMM').format(d);
+  void _selectDate(DateTime next) {
+    final prevClean =
+        DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
+    final nextClean = DateTime(next.year, next.month, next.day);
+    if (prevClean == nextClean) return;
+    setState(() {
+      _dateDirection = nextClean.isAfter(prevClean) ? 1 : -1;
+      _selectedDate = nextClean;
+    });
   }
 
   Future<void> _pickDate() async {
@@ -53,83 +56,71 @@ class _DiaryScreenState extends State<DiaryScreen> {
       initialDate: _selectedDate,
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.light(
+              primary: RemahColors.accent,
+              onPrimary: RemahColors.text,
+              surface: RemahColors.bg,
+              onSurface: RemahColors.text,
+            ),
+          ),
+          child: child!,
+        );
+      },
     );
     if (picked != null) {
-      setState(() => _selectedDate = picked);
+      _selectDate(picked);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final dateKey = DateFormat('yyyy-MM-dd').format(_selectedDate);
     return Column(
       children: [
-        _buildTopBar(),
-        RemahDayStrip(
+        RemahDateWheel(
           selectedDate: _selectedDate,
-          onSelectDate: (d) => setState(() => _selectedDate = d),
+          onSelectDate: _selectDate,
+          onOpenCalendar: _pickDate,
+          trailing: RemahTapScale(
+            onTap: () {
+              Navigator.of(context).push(
+                RemahPageRoute(builder: (_) => SummaryScreen(db: widget.db)),
+              );
+            },
+            haptic: true,
+            child: const Padding(
+              padding: EdgeInsets.all(8),
+              child: Icon(
+                Icons.bar_chart_rounded,
+                color: RemahColors.text,
+              ),
+            ),
+          ),
         ),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            children: [
-              _buildCaloriesCard(),
-              const SizedBox(height: 8),
-              _buildMacrosCard(),
-              const SizedBox(height: 8),
-              _buildWaterCard(),
-              const SizedBox(height: 24),
-              _buildEmptyDiaryState(),
-            ],
+          child: RemahFadeSlideSwitcher(
+            direction: _dateDirection,
+            child: ListView(
+              key: ValueKey(dateKey),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              children: [
+                _buildCaloriesCard(),
+                const SizedBox(height: 8),
+                _buildMacrosCard(),
+                const SizedBox(height: 8),
+                _buildWaterCard(),
+                const SizedBox(height: 24),
+                _buildEmptyDiaryState(),
+              ],
+            ),
           ),
         ),
         _buildRecentChips(),
         _buildChatInputBar(),
       ],
-    );
-  }
-
-  Widget _buildTopBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
-        children: [
-          InkWell(
-            onTap: _pickDate,
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _formatHeaderDate(_selectedDate),
-                    style: RemahTypography.title,
-                  ),
-                  const SizedBox(width: 4),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 22,
-                    color: RemahColors.text,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const Spacer(),
-          IconButton(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => SummaryScreen(db: widget.db)),
-              );
-            },
-            tooltip: 'Weekly summary',
-            icon: const Icon(
-              Icons.bar_chart_rounded,
-              color: RemahColors.text,
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -199,7 +190,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
       onTap: () {
         Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => WaterScreen(db: widget.db)),
+          RemahPageRoute(builder: (_) => WaterScreen(db: widget.db)),
         );
       },
       child: Row(
@@ -234,7 +225,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
   Widget _buildEmptyDiaryState() {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 32),
+      padding: const EdgeInsets.symmetric(vertical: 28),
       child: Column(
         children: [
           Icon(
@@ -314,20 +305,23 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 ),
               ),
             ),
-            IconButton(
-              onPressed: () {
+            RemahTapScale(
+              onTap: () {
                 Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PhotoLoggingScreen()),
+                  RemahPageRoute(builder: (_) => const PhotoLoggingScreen()),
                 );
               },
-              tooltip: 'Log from photo',
-              icon: const Icon(
-                Icons.photo_camera_outlined,
-                size: 22,
-                color: RemahColors.onSurface72,
+              haptic: true,
+              child: const Padding(
+                padding: EdgeInsets.all(10),
+                child: Icon(
+                  Icons.photo_camera_outlined,
+                  size: 22,
+                  color: RemahColors.onSurface72,
+                ),
               ),
             ),
-            GestureDetector(
+            RemahTapScale(
               onTap: _hasText
                   ? () {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -339,7 +333,11 @@ class _DiaryScreenState extends State<DiaryScreen> {
                       );
                     }
                   : null,
-              child: Container(
+              haptic: true,
+              scale: 0.92,
+              child: AnimatedContainer(
+                duration: RemahMotion.fast,
+                curve: RemahMotion.easeOut,
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(

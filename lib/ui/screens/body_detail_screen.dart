@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/ui/screens/strength_progress_screen.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
@@ -151,7 +152,7 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
               trailing: TextButton(
                 onPressed: () {
                   Navigator.of(context).push(
-                    MaterialPageRoute(
+                    RemahPageRoute(
                       builder: (_) => StrengthProgressScreen(db: widget.db),
                     ),
                   );
@@ -294,9 +295,13 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
           ),
           const SizedBox(height: 8),
           Center(
-            child: Text(
-              '${focused.label} · ${focused.rangeText}',
-              style: RemahTypography.bodyStrong,
+            child: RemahFadeSlideSwitcher(
+              vertical: true,
+              child: Text(
+                '${focused.label} · ${focused.rangeText}',
+                key: ValueKey(focused.stage),
+                style: RemahTypography.bodyStrong,
+              ),
             ),
           ),
           const SizedBox(height: 4),

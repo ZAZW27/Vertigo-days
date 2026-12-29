@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 
 enum RemahTab { diary, foods, weight, plan, settings }
 
@@ -78,15 +79,20 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: InkWell(
+      child: RemahTapScale(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        haptic: true,
+        scale: 0.92,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+              duration: RemahMotion.medium,
+              curve: RemahMotion.easeOut,
+              padding: EdgeInsets.symmetric(
+                horizontal: active ? 18 : 10,
+                vertical: 4,
+              ),
               decoration: BoxDecoration(
                 color: active ? RemahColors.accent : Colors.transparent,
                 borderRadius: BorderRadius.circular(16),
@@ -98,11 +104,12 @@ class _NavItem extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            Text(
-              label,
+            AnimatedDefaultTextStyle(
+              duration: RemahMotion.fast,
               style: RemahTypography.label.copyWith(
                 color: active ? RemahColors.onSurface : RemahColors.onSurface72,
               ),
+              child: Text(label),
             ),
           ],
         ),

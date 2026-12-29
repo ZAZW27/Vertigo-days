@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/ui/screens/body_detail_screen.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
@@ -59,9 +60,10 @@ class _WeightScreenState extends State<WeightScreen> {
         RemahPageHeader(
           title: 'Weight Tracker',
           showBack: false,
-          trailing: InkWell(
+          trailing: RemahTapScale(
             onTap: _openAddWeightSheet,
-            borderRadius: BorderRadius.circular(18),
+            haptic: true,
+            scale: 0.92,
             child: Container(
               width: 36,
               height: 36,
@@ -115,7 +117,7 @@ class _WeightScreenState extends State<WeightScreen> {
               RemahSurfaceCard(
                 onTap: () {
                   Navigator.of(context).push(
-                    MaterialPageRoute(
+                    RemahPageRoute(
                       builder: (_) => BodyDetailScreen(db: widget.db),
                     ),
                   );

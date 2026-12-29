@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/ui/screens/body_detail_screen.dart';
 import 'package:remah/ui/screens/sub_screens.dart';
@@ -67,7 +68,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       label: 'Goal calculator',
                       onTap: () {
                         Navigator.of(context).push(
-                          MaterialPageRoute(
+                          RemahPageRoute(
                             builder: (_) => GoalCalculatorScreen(db: widget.db),
                           ),
                         );
@@ -79,7 +80,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       label: 'Body & measurements',
                       onTap: () {
                         Navigator.of(context).push(
-                          MaterialPageRoute(
+                          RemahPageRoute(
                             builder: (_) => BodyDetailScreen(db: widget.db),
                           ),
                         );
@@ -91,7 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       label: 'Reminders',
                       onTap: () {
                         Navigator.of(context).push(
-                          MaterialPageRoute(
+                          RemahPageRoute(
                             builder: (_) => RemindersScreen(db: widget.db),
                           ),
                         );
@@ -162,7 +163,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               RemahSurfaceCard(
                 onTap: () {
                   Navigator.of(context).push(
-                    MaterialPageRoute(
+                    RemahPageRoute(
                       builder: (_) => FirstLaunchScreen(db: widget.db),
                     ),
                   );

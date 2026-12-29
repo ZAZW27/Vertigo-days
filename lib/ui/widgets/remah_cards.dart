@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 
 class RemahSurfaceCard extends StatelessWidget {
   const RemahSurfaceCard({
@@ -25,13 +26,10 @@ class RemahSurfaceCard extends StatelessWidget {
       child: child,
     );
     if (onTap == null) return content;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(RemahSpacing.cardRadius),
-        child: content,
-      ),
+    return RemahTapScale(
+      onTap: onTap,
+      scale: 0.985,
+      child: content,
     );
   }
 }
@@ -55,9 +53,8 @@ class RemahPageHeader extends StatelessWidget {
       child: Row(
         children: [
           if (showBack) ...[
-            InkWell(
+            RemahTapScale(
               onTap: () => Navigator.of(context).maybePop(),
-              borderRadius: BorderRadius.circular(12),
               child: const Padding(
                 padding: EdgeInsets.all(4),
                 child: Icon(
@@ -92,28 +89,26 @@ class RemahProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = progress.clamp(0.0, 1.0);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Container(
+    return Container(
+      height: height,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: RemahColors.onSurface14,
+        borderRadius: BorderRadius.circular(height / 2),
+      ),
+      alignment: Alignment.centerLeft,
+      child: AnimatedFractionallySizedBox(
+        duration: RemahMotion.slow,
+        curve: RemahMotion.easeOut,
+        widthFactor: clamped,
+        child: Container(
           height: height,
-          width: double.infinity,
           decoration: BoxDecoration(
-            color: RemahColors.onSurface14,
+            color: RemahColors.accent,
             borderRadius: BorderRadius.circular(height / 2),
           ),
-          alignment: Alignment.centerLeft,
-          child: FractionallySizedBox(
-            widthFactor: clamped,
-            child: Container(
-              height: height,
-              decoration: BoxDecoration(
-                color: RemahColors.accent,
-                borderRadius: BorderRadius.circular(height / 2),
-              ),
-            ),
-          ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -130,7 +125,9 @@ class RemahNutrientChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AnimatedContainer(
+      duration: RemahMotion.fast,
+      curve: RemahMotion.easeOut,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: highlighted ? RemahColors.accent : RemahColors.onSurface10,
@@ -158,23 +155,29 @@ class RemahPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: RemahColors.accent,
-          foregroundColor: RemahColors.text,
-          disabledBackgroundColor: RemahColors.onSurface14,
-          disabledForegroundColor: RemahColors.onSurface40,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(RemahSpacing.buttonRadius),
+    return RemahTapScale(
+      onTap: onPressed,
+      haptic: true,
+      child: SizedBox(
+        width: double.infinity,
+        child: IgnorePointer(
+          child: ElevatedButton(
+            onPressed: onPressed,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: RemahColors.accent,
+              foregroundColor: RemahColors.text,
+              disabledBackgroundColor: RemahColors.onSurface14,
+              disabledForegroundColor: RemahColors.onSurface40,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(RemahSpacing.buttonRadius),
+              ),
+              textStyle: RemahTypography.bodyStrong,
+            ),
+            child: Text(label),
           ),
-          textStyle: RemahTypography.bodyStrong,
         ),
-        child: Text(label),
       ),
     );
   }
@@ -192,20 +195,26 @@ class RemahSecondaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: RemahColors.onSurface,
-          side: const BorderSide(color: RemahColors.onSurface40),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(RemahSpacing.buttonRadius),
+    return RemahTapScale(
+      onTap: onPressed,
+      haptic: true,
+      child: SizedBox(
+        width: double.infinity,
+        child: IgnorePointer(
+          child: OutlinedButton(
+            onPressed: onPressed,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: RemahColors.onSurface,
+              side: const BorderSide(color: RemahColors.onSurface40),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(RemahSpacing.buttonRadius),
+              ),
+              textStyle: RemahTypography.bodyStrong,
+            ),
+            child: Text(label),
           ),
-          textStyle: RemahTypography.bodyStrong,
         ),
-        child: Text(label),
       ),
     );
   }
@@ -223,10 +232,13 @@ class RemahToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return RemahTapScale(
       onTap: () => onChanged(!value),
+      haptic: true,
+      scale: 0.94,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
+        duration: RemahMotion.fast,
+        curve: RemahMotion.easeOut,
         width: 46,
         height: 26,
         padding: const EdgeInsets.all(3),
@@ -235,7 +247,9 @@ class RemahToggle extends StatelessWidget {
           borderRadius: BorderRadius.circular(13),
         ),
         alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
+        child: AnimatedContainer(
+          duration: RemahMotion.fast,
+          curve: RemahMotion.easeOut,
           width: 20,
           height: 20,
           decoration: BoxDecoration(
@@ -313,26 +327,24 @@ class RemahInputTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: RemahColors.onSurface10,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: RemahTypography.caption),
-            const SizedBox(height: 2),
-            Text(value, style: RemahTypography.bodyStrong),
-          ],
-        ),
+    final box = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: RemahColors.onSurface10,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: RemahTypography.caption),
+          const SizedBox(height: 2),
+          Text(value, style: RemahTypography.bodyStrong),
+        ],
       ),
     );
+    if (onTap == null) return box;
+    return RemahTapScale(onTap: onTap, child: box);
   }
 }
 
@@ -350,37 +362,56 @@ class RemahSegmentedControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final count = options.length;
+    final alignX = count <= 1 ? 0.0 : -1.0 + (2.0 * selectedIndex / (count - 1));
     return Container(
+      height: 40,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: RemahColors.dayFill,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Row(
-        children: List.generate(options.length, (index) {
-          final selected = index == selectedIndex;
-          return Expanded(
-            child: GestureDetector(
-              onTap: () => onSelect(index),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Stack(
+        children: [
+          // Smooth sliding gold pill
+          AnimatedAlign(
+            duration: RemahMotion.medium,
+            curve: RemahMotion.easeOut,
+            alignment: Alignment(alignX, 0),
+            child: FractionallySizedBox(
+              widthFactor: 1 / count,
+              heightFactor: 1,
+              child: Container(
                 decoration: BoxDecoration(
-                  color: selected ? RemahColors.accent : Colors.transparent,
+                  color: RemahColors.accent,
                   borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  options[index],
-                  style: RemahTypography.label.copyWith(
-                    color: selected ? RemahColors.text : RemahColors.text64,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  ),
                 ),
               ),
             ),
-          );
-        }),
+          ),
+          Row(
+            children: List.generate(count, (index) {
+              final selected = index == selectedIndex;
+              return Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onSelect(index),
+                  child: Center(
+                    child: AnimatedDefaultTextStyle(
+                      duration: RemahMotion.fast,
+                      style: RemahTypography.label.copyWith(
+                        color: selected ? RemahColors.text : RemahColors.text64,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                      child: Text(options[index]),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ],
       ),
     );
   }

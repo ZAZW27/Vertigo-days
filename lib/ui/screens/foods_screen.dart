@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 
@@ -46,8 +47,11 @@ class _FoodsScreenState extends State<FoodsScreen> {
         ),
         const SizedBox(height: 16),
         Expanded(
-          child: Center(
-            child: Padding(
+          child: RemahFadeSlideSwitcher(
+            direction: _tabIndex == 1 ? 1 : -1,
+            child: Center(
+              key: ValueKey(_tabIndex),
+              child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -78,6 +82,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
                   ),
                 ],
               ),
+            ),
             ),
           ),
         ),

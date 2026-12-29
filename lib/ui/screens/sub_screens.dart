@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
+import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 
@@ -184,9 +185,13 @@ class _WaterScreenState extends State<WaterScreen> {
                             color: RemahColors.accent,
                           ),
                           const SizedBox(height: 8),
-                          Text(
-                            '$_glasses / $_goal glasses',
-                            style: RemahTypography.display,
+                          RemahFadeSlideSwitcher(
+                            vertical: true,
+                            child: Text(
+                              '$_glasses / $_goal glasses',
+                              key: ValueKey(_glasses),
+                              style: RemahTypography.display,
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Text(
