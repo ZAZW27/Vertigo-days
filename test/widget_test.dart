@@ -48,6 +48,13 @@ void main() {
     final halfCoke = FoodInputParser.parse('i just drank half of a 500ml coke');
     expect(halfCoke.first.query, 'coke');
     expect(halfCoke.first.grams, 250);
+
+    // Bare trailing count ("susu kedelai dan sosis so nice 10")
+    final sosis = FoodInputParser.parse('susu kedelai dan sosis so nice 10');
+    expect(sosis.length, 2);
+    expect(sosis[0].query, 'susu kedelai');
+    expect(sosis[1].query, 'sosis so nice');
+    expect(sosis[1].quantity, 10);
   });
 
   test('FTS5 autocomplete, vague variants, and snapshot-safe diary logging',

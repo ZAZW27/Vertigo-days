@@ -714,13 +714,24 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
       );
     }
 
+    final pieceGrams = widget.result.defaultPortionGrams;
+    String? computedPortionLabel = widget.result.defaultPortionLabel;
+    if (pieceGrams != null && pieceGrams > 0) {
+      final pcs = grams / pieceGrams;
+      if ((pcs - 1.0).abs() >= 0.05) {
+        final pcsStr =
+            (pcs - pcs.round()).abs() < 0.05 ? '${pcs.round()}' : pcs.toStringAsFixed(1);
+        computedPortionLabel = '$pcsStr pcs';
+      }
+    }
+
     final f = grams / 100.0;
     if (!mounted) return;
     Navigator.of(context).pop(
       PendingFoodDraft(
         foodId: savedFoodId,
         name: name,
-        portionLabel: widget.result.defaultPortionLabel,
+        portionLabel: computedPortionLabel,
         grams: grams,
         kcal: kcal100 != null ? kcal100 * f : null,
         carbs: carbs100 != null ? carbs100 * f : null,

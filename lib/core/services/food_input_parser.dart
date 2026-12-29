@@ -51,6 +51,11 @@ abstract final class FoodInputParser {
     r'^(\d+(?:[.,]\d+)?)\s+(.+)$',
   );
 
+  // Bare trailing count like "sosis so nice 10" or "telur 3"
+  static final RegExp _trailingCountRegex = RegExp(
+    r'^(.+?)\s+(\d+(?:[.,]\d+)?)$',
+  );
+
   static final RegExp _slashFractionRegex = RegExp(
     r'(?<!\d)(\d+)\s*/\s*(\d+)(?!\d)',
   );
@@ -187,9 +192,22 @@ abstract final class FoodInputParser {
               ? baseQty * fraction
               : baseQty;
           working = leadMatch.group(2)!.trim();
-        } else if (fraction != null) {
-          // Fraction of default portion, e.g. "setengah martabak"
-          quantity = fraction;
+        } else {
+          // Bare trailing count like "sosis so nice 10" or "telur 3"
+          final trailMatch = _trailingCountRegex.firstMatch(working.trim());
+          final trailQty = trailMatch != null
+              ? double.tryParse(trailMatch.group(2)!.replaceAll(',', '.'))
+              : null;
+          if (trailMatch != null &&
+              trailQty != null &&
+              trailQty >= 0.25 &&
+              trailQty <= 99) {
+            quantity = fraction != null ? trailQty * fraction : trailQty;
+            working = trailMatch.group(1)!.trim();
+          } else if (fraction != null) {
+            // Fraction of default portion, e.g. "setengah martabak"
+            quantity = fraction;
+          }
         }
       }
     }

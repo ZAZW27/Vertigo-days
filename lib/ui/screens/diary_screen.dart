@@ -1062,7 +1062,12 @@ class _DiaryScreenState extends State<DiaryScreen> {
                         child: Text(item.name, style: RemahTypography.bodyStrong),
                       ),
                       Text(
-                        item.grams != null ? '${item.grams!.round()} g' : '-',
+                        item.grams != null
+                            ? (item.portionLabel != null &&
+                                    item.portionLabel!.trim().isNotEmpty
+                                ? '${item.portionLabel!.trim()} · ${item.grams!.round()} g'
+                                : '${item.grams!.round()} g')
+                            : '-',
                         style: RemahTypography.label,
                       ),
                       if (item.foodId != null) ...[
