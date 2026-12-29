@@ -22,7 +22,7 @@ class ParsedFoodItem {
 
 abstract final class FoodInputParser {
   static final RegExp _splitRegex = RegExp(
-    r'\s*(?:,|\+|&|\band\b|\bdan\b|\bdengan\b)\s*',
+    r'\s*(?:(?<!\d),(?!\d)|\+|&|\band\b|\bdan\b|\bdengan\b)\s*',
     caseSensitive: false,
   );
 

@@ -55,7 +55,7 @@ class ParsedExerciseItem {
 
 abstract final class ExerciseParser {
   static final RegExp _splitRegex = RegExp(
-    r'\s*(?:,|\+|&|\band\b|\bdan\b)\s*',
+    r'\s*(?:(?<!\d),(?!\d)|\+|&|\band\b|\bdan\b)\s*',
     caseSensitive: false,
   );
 
@@ -354,7 +354,11 @@ abstract final class ExerciseParser {
     }
 
     final results = parsedSlots.whereType<ParsedExerciseItem>().toList();
-    if (results.isEmpty && classifyIntent(input) == ExerciseIntent.exercise) {
+    if (results.isEmpty &&
+        !_distanceRegex.hasMatch(input) &&
+        !_durationRegex.hasMatch(input) &&
+        !_setsRepsRegex.hasMatch(input) &&
+        classifyIntent(input) == ExerciseIntent.exercise) {
       final fallbackName = _cleanName(input, fallback: 'Cardio');
       final met = _lookupMet(fallbackName, fallback: 6.0);
       results.add(

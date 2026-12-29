@@ -933,8 +933,8 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
                     Icon(
                       _showAdvanced
                           ? Icons.expand_less_rounded
-                          : Icons.tune_rounded,
-                      size: 16,
+                          : Icons.expand_more_rounded,
+                      size: 18,
                       color: RemahColors.accent,
                     ),
                     const SizedBox(width: 6),
@@ -1287,8 +1287,8 @@ class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
                     Icon(
                       _showAdvanced
                           ? Icons.expand_less_rounded
-                          : Icons.tune_rounded,
-                      size: 16,
+                          : Icons.expand_more_rounded,
+                      size: 18,
                       color: RemahColors.accent,
                     ),
                     const SizedBox(width: 6),
