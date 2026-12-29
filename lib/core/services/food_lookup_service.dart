@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:remah/core/services/ai_provider_config.dart';
@@ -1022,5 +1023,239 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
     if (v == null || v.isNaN || v.isInfinite) return null;
     if (v < min || v > max) return null;
     return v;
+  }
+
+  /// Multimodal meal photo analysis using the user's configured AI provider.
+  /// Returns a list of editable [RemoteFoodResult] + estimated grams.
+  Future<List<({RemoteFoodResult food, double grams})>> analyzeMealPhoto({
+    required Uint8List imageBytes,
+    required AiConfig config,
+    String mimeType = 'image/jpeg',
+  }) async {
+    final key = config.apiKey?.trim() ?? '';
+    if (key.isEmpty) {
+      throw const FoodLookupException(
+        LookupFailureKind.missingApiKey,
+        'No AI API key set. Add your API key in Settings first.',
+      );
+    }
+    if (config.provider != AiProviderKind.gemini &&
+        config.provider != AiProviderKind.anthropic &&
+        !AiConfig.isSafeBaseUrl(config.effectiveBaseUrl)) {
+      throw const FoodLookupException(
+        LookupFailureKind.invalidApiKey,
+        'Custom AI base URL must use https:// (or http://localhost for local models).',
+      );
+    }
+
+    final b64 = base64Encode(imageBytes);
+    const prompt =
+        'Identify every distinct food or drink visible in this meal photo. '
+        'Return ONLY valid JSON with this exact shape (no markdown, no explanation):\n'
+        '{"items":[{"name":"string","estimated_grams":number,"kcal_per_100g":number|null,'
+        '"carbs_per_100g":number|null,"protein_per_100g":number|null,"fat_per_100g":number|null,'
+        '"fiber_per_100g":number|null,"sugar_per_100g":number|null,"benefit_note":"short 1-line note"}]}\n'
+        'Use null for unknown nutrients, never 0. Be realistic with portion grams.';
+
+    try {
+      http.Response response;
+      if (config.provider == AiProviderKind.gemini) {
+        final uri = buildGeminiUri(model: config.selectedModel);
+        response = await _client
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': key,
+              },
+              body: jsonEncode({
+                'contents': [
+                  {
+                    'parts': [
+                      {'text': prompt},
+                      {
+                        'inline_data': {
+                          'mime_type': mimeType,
+                          'data': b64,
+                        },
+                      },
+                    ],
+                  },
+                ],
+                'generationConfig': {
+                  'temperature': 0.2,
+                  'responseMimeType': 'application/json',
+                },
+              }),
+            )
+            .timeout(const Duration(seconds: 30));
+      } else if (config.provider == AiProviderKind.anthropic) {
+        response = await _client
+            .post(
+              Uri.parse('https://api.anthropic.com/v1/messages'),
+              headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': key,
+                'anthropic-version': '2023-06-01',
+              },
+              body: jsonEncode({
+                'model': config.selectedModel,
+                'max_tokens': 800,
+                'messages': [
+                  {
+                    'role': 'user',
+                    'content': [
+                      {
+                        'type': 'image',
+                        'source': {
+                          'type': 'base64',
+                          'media_type': mimeType,
+                          'data': b64,
+                        },
+                      },
+                      {'type': 'text', 'text': prompt},
+                    ],
+                  },
+                ],
+              }),
+            )
+            .timeout(const Duration(seconds: 30));
+      } else {
+        response = await _client
+            .post(
+              Uri.parse('${config.effectiveBaseUrl}/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $key',
+              },
+              body: jsonEncode({
+                'model': config.selectedModel,
+                'temperature': 0.2,
+                'messages': [
+                  {
+                    'role': 'user',
+                    'content': [
+                      {'type': 'text', 'text': prompt},
+                      {
+                        'type': 'image_url',
+                        'image_url': {'url': 'data:$mimeType;base64,$b64'},
+                      },
+                    ],
+                  },
+                ],
+              }),
+            )
+            .timeout(const Duration(seconds: 30));
+      }
+
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw FoodLookupException(
+          LookupFailureKind.invalidApiKey,
+          '${config.providerDisplayName} rejected your API key (${response.statusCode}).',
+        );
+      }
+      if (response.statusCode == 429) {
+        throw FoodLookupException(
+          LookupFailureKind.quotaExceeded,
+          '${config.providerDisplayName} quota exceeded (429). Try again later.',
+        );
+      }
+      if (response.statusCode == 502 ||
+          response.statusCode == 503 ||
+          response.statusCode == 504) {
+        throw FoodLookupException(
+          LookupFailureKind.highDemand,
+          '${config.providerDisplayName} is currently in high demand (${response.statusCode}). Try again in a moment.',
+        );
+      }
+      if (response.statusCode != 200) {
+        throw FoodLookupException(
+          LookupFailureKind.invalidResponse,
+          '${config.providerDisplayName} returned HTTP ${response.statusCode}. Make sure your selected model supports (+ camera).',
+        );
+      }
+
+      final decoded = jsonDecode(response.body);
+      String? rawText;
+      if (config.provider == AiProviderKind.gemini) {
+        final candidates = decoded['candidates'];
+        if (candidates is List && candidates.isNotEmpty) {
+          final parts = candidates.first['content']?['parts'];
+          if (parts is List && parts.isNotEmpty) {
+            rawText = parts.first['text']?.toString();
+          }
+        }
+      } else if (config.provider == AiProviderKind.anthropic) {
+        final content = decoded['content'];
+        if (content is List && content.isNotEmpty) {
+          rawText = content.first['text']?.toString();
+        }
+      } else {
+        final choices = decoded['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          rawText = choices.first['message']?['content']?.toString();
+        }
+      }
+
+      if (rawText == null || rawText.trim().isEmpty) {
+        throw const FoodLookupException(
+          LookupFailureKind.invalidResponse,
+          'AI returned an empty response for this photo.',
+        );
+      }
+
+      var cleaned = rawText.trim();
+      if (cleaned.startsWith('```')) {
+        cleaned = cleaned
+            .replaceFirst(RegExp(r'^```(?:json)?\s*'), '')
+            .replaceFirst(RegExp(r'\s*```$'), '')
+            .trim();
+      }
+      final parsed = jsonDecode(cleaned);
+      final List<dynamic> itemsList = parsed is Map && parsed['items'] is List
+          ? parsed['items'] as List
+          : (parsed is List ? parsed : const []);
+
+      final results = <({RemoteFoodResult food, double grams})>[];
+      for (final raw in itemsList) {
+        if (raw is! Map) continue;
+        final name = (raw['name'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        final grams =
+            _validRange(_numOrNull(raw['estimated_grams']), 1, 3000) ?? 100.0;
+        final food = RemoteFoodResult(
+          name: name,
+          source: config.provider.name,
+          isAiEstimate: true,
+          kcalPer100g: _validRange(_numOrNull(raw['kcal_per_100g']), 0, 1000),
+          carbsPer100g: _validRange(_numOrNull(raw['carbs_per_100g']), 0, 100),
+          proteinPer100g:
+              _validRange(_numOrNull(raw['protein_per_100g']), 0, 100),
+          fatPer100g: _validRange(_numOrNull(raw['fat_per_100g']), 0, 100),
+          fiberPer100g: _validRange(_numOrNull(raw['fiber_per_100g']), 0, 100),
+          sugarPer100g: _validRange(_numOrNull(raw['sugar_per_100g']), 0, 100),
+          benefitNote: raw['benefit_note']?.toString().trim(),
+        );
+        results.add((food: food, grams: grams));
+      }
+
+      if (results.isEmpty) {
+        throw const FoodLookupException(
+          LookupFailureKind.notFound,
+          'No recognizable foods detected in this photo.',
+        );
+      }
+      return results;
+    } on SocketException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'Photo logging requires an internet connection.',
+      );
+    } on TimeoutException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'Photo analysis timed out. Please try again.',
+      );
+    }
   }
 }

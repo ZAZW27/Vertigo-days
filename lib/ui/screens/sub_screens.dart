@@ -1,7 +1,11 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:remah/core/services/ai_provider_config.dart';
+import 'package:remah/core/services/food_lookup_service.dart';
+import 'package:remah/core/services/reminder_service.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -543,7 +547,7 @@ class _GoalCalculatorScreenState extends State<GoalCalculatorScreen> {
   }
 }
 
-/// Screen 24: Reminders (Android notification scheduling wired in Phase 6)
+/// Screen 24: Reminders (SQLite-backed + Android local daily notifications)
 class RemindersScreen extends StatefulWidget {
   const RemindersScreen({super.key, required this.db});
 
@@ -554,13 +558,57 @@ class RemindersScreen extends StatefulWidget {
 }
 
 class _RemindersScreenState extends State<RemindersScreen> {
-  final Map<String, bool> _enabled = {
-    'Breakfast · 07:30': false,
-    'Lunch · 12:30': false,
-    'Dinner · 19:00': false,
-    'Drink water · 10:00': false,
-    'Morning weigh-in · 07:00': false,
-  };
+  List<Reminder> _reminders = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final rows = await widget.db.select(widget.db.reminders).get();
+    if (!mounted) return;
+    setState(() {
+      _reminders = rows;
+      _loading = false;
+    });
+  }
+
+  String _fmtTime(int hour, int minute) =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+
+  Future<void> _toggleReminder(Reminder r, bool enabled) async {
+    if (enabled) {
+      await ReminderNotificationService.instance.requestPermission();
+    }
+    await (widget.db.update(widget.db.reminders)
+          ..where((t) => t.id.equals(r.id)))
+        .write(RemindersCompanion(enabled: Value(enabled)));
+    final updated = r.copyWith(enabled: enabled);
+    await ReminderNotificationService.instance.syncReminder(updated);
+    await _load();
+  }
+
+  Future<void> _pickTime(Reminder r) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: r.hour, minute: r.minute),
+    );
+    if (picked == null) return;
+    await (widget.db.update(widget.db.reminders)
+          ..where((t) => t.id.equals(r.id)))
+        .write(
+      RemindersCompanion(
+        hour: Value(picked.hour),
+        minute: Value(picked.minute),
+      ),
+    );
+    final updated = r.copyWith(hour: picked.hour, minute: picked.minute);
+    await ReminderNotificationService.instance.syncReminder(updated);
+    await _load();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -570,35 +618,69 @@ class _RemindersScreenState extends State<RemindersScreen> {
           children: [
             const RemahPageHeader(title: 'Reminders'),
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                children: [
-                  RemahSurfaceCard(
-                    child: Column(
-                      children: _enabled.entries.map((entry) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  entry.key,
-                                  style: RemahTypography.bodyStrong,
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        color: RemahColors.accent,
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      children: [
+                        RemahSurfaceCard(
+                          child: Column(
+                            children: _reminders.map((r) {
+                              return Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () => _pickTime(r),
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              r.label,
+                                              style: RemahTypography.bodyStrong,
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${_fmtTime(r.hour, r.minute)} · tap to change time',
+                                              style: RemahTypography.caption
+                                                  .copyWith(
+                                                color: RemahColors.onSurface72,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    RemahToggle(
+                                      value: r.enabled,
+                                      onChanged: (v) => _toggleReminder(r, v),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              RemahToggle(
-                                value: entry.value,
-                                onChanged: (v) =>
-                                    setState(() => _enabled[entry.key] = v),
-                              ),
-                            ],
+                              );
+                            }).toList(),
                           ),
-                        );
-                      }).toList(),
+                        ),
+                        const SizedBox(height: 10),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            'Reminders run locally on your phone with zero cloud or background tracking.',
+                            style: RemahTypography.caption.copyWith(
+                              color: RemahColors.text64,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
@@ -607,9 +689,199 @@ class _RemindersScreenState extends State<RemindersScreen> {
   }
 }
 
-/// Screen 25–27: Photo logging (wired in Phase 6)
-class PhotoLoggingScreen extends StatelessWidget {
-  const PhotoLoggingScreen({super.key});
+class _EditablePhotoItem {
+  _EditablePhotoItem({required this.food, required double grams})
+      : nameCtrl = TextEditingController(text: food.name),
+        gramsCtrl = TextEditingController(text: grams.round().toString());
+
+  final RemoteFoodResult food;
+  final TextEditingController nameCtrl;
+  final TextEditingController gramsCtrl;
+
+  double get grams =>
+      (double.tryParse(gramsCtrl.text.trim().replaceAll(',', '.')) ?? 100)
+          .clamp(1, 5000);
+
+  void dispose() {
+    nameCtrl.dispose();
+    gramsCtrl.dispose();
+  }
+}
+
+/// Screen 25–27: Photo logging (camera/gallery -> AI vision -> editable review -> Diary)
+class PhotoLoggingScreen extends StatefulWidget {
+  const PhotoLoggingScreen({
+    super.key,
+    required this.db,
+    required this.entryDate,
+  });
+
+  final AppDatabase db;
+  final String entryDate;
+
+  @override
+  State<PhotoLoggingScreen> createState() => _PhotoLoggingScreenState();
+}
+
+class _PhotoLoggingScreenState extends State<PhotoLoggingScreen> {
+  late final VertigoRepository _repo = VertigoRepository(widget.db);
+  final AiConfigStore _aiStore = AiConfigStore();
+  final FoodLookupService _lookupService = FoodLookupService();
+  final ImagePicker _picker = ImagePicker();
+
+  Uint8List? _imageBytes;
+  bool _analyzing = false;
+  bool _saving = false;
+  String? _error;
+  List<_EditablePhotoItem> _detected = [];
+
+  @override
+  void dispose() {
+    for (final item in _detected) {
+      item.dispose();
+    }
+    super.dispose();
+  }
+
+  void _clearDetected() {
+    for (final item in _detected) {
+      item.dispose();
+    }
+    _detected = [];
+  }
+
+  Future<void> _pickAndAnalyze(ImageSource source) async {
+    if (_analyzing) return;
+    try {
+      final picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 75,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _imageBytes = bytes;
+        _error = null;
+        _clearDetected();
+      });
+      await _analyzeCurrentPhoto();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not read photo: $e');
+    }
+  }
+
+  Future<void> _analyzeCurrentPhoto() async {
+    if (_imageBytes == null || _analyzing) return;
+    setState(() {
+      _analyzing = true;
+      _error = null;
+    });
+    try {
+      final config = await _aiStore.load();
+      if (!config.hasKey) {
+        throw const FoodLookupException(
+          LookupFailureKind.missingApiKey,
+          'Add an AI API key in Settings first to use photo logging.',
+        );
+      }
+      final results = await _lookupService.analyzeMealPhoto(
+        imageBytes: _imageBytes!,
+        config: config,
+      );
+      if (!mounted) return;
+      setState(() {
+        _clearDetected();
+        _detected = results
+            .map((r) => _EditablePhotoItem(food: r.food, grams: r.grams))
+            .toList();
+      });
+    } on FoodLookupException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Photo analysis failed: $e');
+    } finally {
+      if (mounted) setState(() => _analyzing = false);
+    }
+  }
+
+  Future<void> _saveToDiary() async {
+    if (_detected.isEmpty || _saving) return;
+    setState(() => _saving = true);
+    try {
+      final settings = await widget.db.getSettings();
+      final drafts = <PendingFoodDraft>[];
+      final names = <String>[];
+
+      for (final item in _detected) {
+        final name = item.nameCtrl.text.trim().isEmpty
+            ? item.food.name
+            : item.nameCtrl.text.trim();
+        final grams = item.grams;
+        names.add('$name ${grams.round()}g');
+
+        int? savedFoodId;
+        if (settings.saveFoodsLocally) {
+          savedFoodId = await _repo.saveCustomFood(
+            name: name,
+            kcalPer100g: item.food.kcalPer100g,
+            carbsPer100g: item.food.carbsPer100g,
+            proteinPer100g: item.food.proteinPer100g,
+            fatPer100g: item.food.fatPer100g,
+            fiberPer100g: item.food.fiberPer100g,
+            sugarPer100g: item.food.sugarPer100g,
+            benefitNote: item.food.benefitNote,
+            source: item.food.source,
+            isAiEstimate: true,
+          );
+        }
+
+        final factor = grams / 100.0;
+        drafts.add(
+          PendingFoodDraft(
+            foodId: savedFoodId,
+            name: name,
+            grams: grams,
+            kcal: item.food.kcalPer100g != null
+                ? item.food.kcalPer100g! * factor
+                : null,
+            carbs: item.food.carbsPer100g != null
+                ? item.food.carbsPer100g! * factor
+                : null,
+            protein: item.food.proteinPer100g != null
+                ? item.food.proteinPer100g! * factor
+                : null,
+            fat: item.food.fatPer100g != null
+                ? item.food.fatPer100g! * factor
+                : null,
+            fiber: item.food.fiberPer100g != null
+                ? item.food.fiberPer100g! * factor
+                : null,
+            sugar: item.food.sugarPer100g != null
+                ? item.food.sugarPer100g! * factor
+                : null,
+            source: item.food.source,
+            isAiEstimate: true,
+          ),
+        );
+      }
+
+      await _repo.createFoodEntry(
+        entryDate: widget.entryDate,
+        rawText: 'Photo: ${names.join(', ')}',
+        items: drafts,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -619,21 +891,33 @@ class PhotoLoggingScreen extends StatelessWidget {
           children: [
             const RemahPageHeader(title: 'Log from Photo'),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                child: Column(
-                  children: [
-                    RemahSurfaceCard(
-                      child: Column(
-                        children: [
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                children: [
+                  RemahSurfaceCard(
+                    child: Column(
+                      children: [
+                        if (_imageBytes != null) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.memory(
+                              _imageBytes!,
+                              height: 180,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ] else ...[
                           const Icon(
                             Icons.photo_camera_outlined,
                             size: 40,
                             color: RemahColors.accent,
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 10),
                           const Text(
                             'Requires internet & a (+ camera) AI model',
+                            textAlign: TextAlign.center,
                             style: RemahTypography.bodyStrong,
                           ),
                           const SizedBox(height: 6),
@@ -642,37 +926,197 @@ class PhotoLoggingScreen extends StatelessWidget {
                             textAlign: TextAlign.center,
                             style: RemahTypography.label,
                           ),
-                          const SizedBox(height: 18),
-                          RemahPrimaryButton(
-                            label: 'Take photo',
-                            onPressed: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Photo detection activates in Phase 6.',
-                                  ),
-                                ),
-                              );
-                            },
+                          const SizedBox(height: 16),
+                        ],
+                        Row(
+                          children: [
+                            Expanded(
+                              child: RemahPrimaryButton(
+                                label: _imageBytes == null
+                                    ? 'Take photo'
+                                    : 'Retake',
+                                onPressed: _analyzing
+                                    ? null
+                                    : () => _pickAndAnalyze(ImageSource.camera),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: RemahSecondaryButton(
+                                label: 'Gallery',
+                                onPressed: _analyzing
+                                    ? null
+                                    : () =>
+                                        _pickAndAnalyze(ImageSource.gallery),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_analyzing) ...[
+                    const SizedBox(height: 14),
+                    const RemahSurfaceCard(
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: RemahColors.accent,
+                            ),
                           ),
-                          const SizedBox(height: 10),
-                          RemahSecondaryButton(
-                            label: 'Choose from gallery',
-                            onPressed: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Photo detection activates in Phase 6.',
-                                  ),
-                                ),
-                              );
-                            },
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Analyzing meal photo with AI...',
+                              style: RemahTypography.bodyStrong,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ],
-                ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 14),
+                    RemahSurfaceCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _error!,
+                            style: RemahTypography.body.copyWith(
+                              color: RemahColors.accent,
+                            ),
+                          ),
+                          if (_imageBytes != null) ...[
+                            const SizedBox(height: 10),
+                            RemahSecondaryButton(
+                              label: 'Retry analysis',
+                              onPressed: _analyzeCurrentPhoto,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (_detected.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Detected foods (${_detected.length})',
+                          style: RemahTypography.bodyStrong
+                              .copyWith(color: RemahColors.text),
+                        ),
+                        const RemahNutrientChip(
+                          label: 'AI estimate',
+                          highlighted: true,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ..._detected.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final item = entry.value;
+                      final factor = item.grams / 100.0;
+                      final kcal = item.food.kcalPer100g != null
+                          ? '${(item.food.kcalPer100g! * factor).round()} kcal'
+                          : '- kcal';
+                      final c = item.food.carbsPer100g != null
+                          ? 'C ${(item.food.carbsPer100g! * factor).round()}g'
+                          : 'C -';
+                      final p = item.food.proteinPer100g != null
+                          ? 'P ${(item.food.proteinPer100g! * factor).round()}g'
+                          : 'P -';
+                      final f = item.food.fatPer100g != null
+                          ? 'F ${(item.food.fatPer100g! * factor).round()}g'
+                          : 'F -';
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: RemahSurfaceCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: item.nameCtrl,
+                                      style: RemahTypography.bodyStrong,
+                                      decoration: const InputDecoration(
+                                        isDense: true,
+                                        border: InputBorder.none,
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 72,
+                                    child: TextField(
+                                      controller: item.gramsCtrl,
+                                      textAlign: TextAlign.right,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                      style: RemahTypography.bodyStrong
+                                          .copyWith(color: RemahColors.accent),
+                                      decoration: const InputDecoration(
+                                        isDense: true,
+                                        suffixText: ' g',
+                                        border: InputBorder.none,
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
+                                      onChanged: (_) => setState(() {}),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        final removed = _detected.removeAt(idx);
+                                        removed.dispose();
+                                      });
+                                    },
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: RemahColors.onSurface72,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  RemahNutrientChip(
+                                    label: kcal,
+                                    highlighted: true,
+                                  ),
+                                  RemahNutrientChip(label: c),
+                                  RemahNutrientChip(label: p),
+                                  RemahNutrientChip(label: f),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 6),
+                    RemahPrimaryButton(
+                      label: _saving
+                          ? 'Saving...'
+                          : 'Add ${_detected.length} item${_detected.length == 1 ? '' : 's'} to Diary',
+                      onPressed: _saving ? null : _saveToDiary,
+                    ),
+                  ],
+                ],
               ),
             ),
           ],

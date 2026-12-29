@@ -5,6 +5,7 @@ import 'package:remah/core/services/ai_provider_config.dart';
 import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
+import 'package:remah/core/services/home_widget_sync.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -54,6 +55,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   void initState() {
     super.initState();
     _inputController.addListener(_onInputChanged);
+    _aiStore.load();
     _loadAll();
   }
 
@@ -134,6 +136,22 @@ class _DiaryScreenState extends State<DiaryScreen> {
       _daySummaries = summaries;
       _overGoalDates = overGoal;
     });
+
+    final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    if (_dateKey == todayKey) {
+      final t = _totals;
+      HomeWidgetSync.update(
+        remainingKcal: t.remainingKcal(settings.calorieGoal).round(),
+        foodKcal: t.foodKcal.round(),
+        exerciseKcal: t.exerciseKcal.round(),
+        goalKcal: settings.calorieGoal,
+        carbsG: t.carbsG.round(),
+        proteinG: t.proteinG.round(),
+        fatG: t.fatG.round(),
+        waterGlasses: water,
+        waterGoal: settings.waterGoalGlasses,
+      );
+    }
   }
 
   void _selectDate(DateTime next) {
@@ -1440,21 +1458,37 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 ),
               ),
             ),
-            RemahTapScale(
-              onTap: () {
-                Navigator.of(context).push(
-                  RemahPageRoute(builder: (_) => const PhotoLoggingScreen()),
+            ValueListenableBuilder<bool>(
+              valueListenable: photoLoggingEnabledNotifier,
+              builder: (context, photoEnabled, _) {
+                if (!photoEnabled) return const SizedBox.shrink();
+                return RemahTapScale(
+                  onTap: _submitting
+                      ? null
+                      : () async {
+                          final added = await Navigator.of(context).push<bool>(
+                            RemahPageRoute(
+                              builder: (_) => PhotoLoggingScreen(
+                                db: widget.db,
+                                entryDate: _dateKey,
+                              ),
+                            ),
+                          );
+                          if (added == true) {
+                            await _loadAll();
+                          }
+                        },
+                  haptic: true,
+                  child: const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: Icon(
+                      Icons.photo_camera_outlined,
+                      size: 22,
+                      color: RemahColors.onSurface72,
+                    ),
+                  ),
                 );
               },
-              haptic: true,
-              child: const Padding(
-                padding: EdgeInsets.all(10),
-                child: Icon(
-                  Icons.photo_camera_outlined,
-                  size: 22,
-                  color: RemahColors.onSurface72,
-                ),
-              ),
             ),
             RemahTapScale(
               onTap: (_hasText && !_submitting) ? _submitInput : null,

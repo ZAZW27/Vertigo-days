@@ -1,6 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+/// Live notifier for the "Photo food logging" toggle (OFF by default for low-end devices).
+final ValueNotifier<bool> photoLoggingEnabledNotifier = ValueNotifier<bool>(false);
 
 enum AiProviderKind {
   gemini,
@@ -150,6 +154,7 @@ class AiConfigStore {
   static const _kCustomUrl = 'vertigo_ai_custom_url';
   static const _kSelectedModel = 'vertigo_ai_selected_model';
   static const _kCachedModels = 'vertigo_ai_cached_models';
+  static const _kPhotoLoggingEnabled = 'vertigo_photo_logging_enabled';
 
   final FlutterSecureStorage _storage;
 
@@ -161,6 +166,8 @@ class AiConfigStore {
       final customUrl = await _storage.read(key: _kCustomUrl);
       final selectedModel = await _storage.read(key: _kSelectedModel);
       final rawModels = await _storage.read(key: _kCachedModels);
+      final photoFlag = await _storage.read(key: _kPhotoLoggingEnabled);
+      photoLoggingEnabledNotifier.value = photoFlag == 'true';
 
       final provider = rawProvider != null
           ? AiProviderKind.values.firstWhere(
@@ -236,6 +243,14 @@ class AiConfigStore {
     await _storage.write(
       key: _kCachedModels,
       value: jsonEncode(config.cachedModels.map((m) => m.toJson()).toList()),
+    );
+  }
+
+  Future<void> setPhotoLoggingEnabled(bool enabled) async {
+    photoLoggingEnabledNotifier.value = enabled;
+    await _storage.write(
+      key: _kPhotoLoggingEnabled,
+      value: enabled ? 'true' : 'false',
     );
   }
 }

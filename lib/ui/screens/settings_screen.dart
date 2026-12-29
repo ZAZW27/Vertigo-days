@@ -427,6 +427,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: photoLoggingEnabledNotifier,
+                    builder: (context, photoEnabled, _) => RemahSurfaceCard(
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Photo food logging',
+                                  style: RemahTypography.bodyStrong,
+                                ),
+                                SizedBox(height: 4),
+                                Text(
+                                  'Off by default for low-end devices. Uses internet & a (+ camera) AI model.',
+                                  style: RemahTypography.label,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          RemahToggle(
+                            value: photoEnabled,
+                            onChanged: (v) =>
+                                _aiStore.setPhotoLoggingEnabled(v),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   RemahSurfaceCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
