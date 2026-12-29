@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:remah/core/services/ai_provider_config.dart';
 
 enum LookupFailureKind {
   offline,
@@ -44,7 +45,7 @@ class RemoteFoodResult {
   });
 
   final String name;
-  final String source; // 'open_food_facts' | 'gemini'
+  final String source; // 'open_food_facts' | provider name
   final String? sourceId;
   final bool isAiEstimate;
   final double? kcalPer100g;
@@ -61,9 +62,10 @@ class RemoteFoodResult {
   final double? defaultPortionGrams;
 }
 
-/// Online food lookup service:
-///   1. Open Food Facts (free, no API key required; strict token matching to avoid false hits)
-///   2. Google Gemini fallback (auto-supports both AI Studio `AIza...` and Vertex Express `AQ....` keys)
+/// Online food lookup & dynamic AI model discovery service:
+///   1. Open Food Facts (free, no API key required; strict token matching)
+///   2. Universal AI fallback: Google Gemini, Anthropic Claude, OpenAI GPT,
+///      Groq, OpenRouter, xAI Grok, or any Custom OpenAI-compatible host.
 class FoodLookupService {
   FoodLookupService({http.Client? client}) : _client = client ?? http.Client();
 
@@ -71,44 +73,8 @@ class FoodLookupService {
 
   static const String defaultModel = 'gemini-3.5-flash-lite';
 
-  static const List<String> _fallbackModels = [
-    'gemini-3.5-flash-lite',
-    'gemini-flash-lite-latest',
-    'gemini-flash-latest',
-    'gemini-3.5-flash',
-    'gemini-3.8-flash',
-  ];
+  // --- Open Food Facts ---
 
-  Future<RemoteFoodResult> lookupOnline({
-    required String query,
-    required String? geminiApiKey,
-    required String geminiModel,
-  }) async {
-    // 1. Try Open Food Facts first (free, zero AI tokens, strict name match)
-    try {
-      final off = await searchOpenFoodFacts(query);
-      if (off != null) return off;
-    } on FoodLookupException catch (e) {
-      if (e.kind == LookupFailureKind.offline) rethrow;
-    }
-
-    // 2. Fall back to Gemini if API key is configured
-    if (geminiApiKey == null || geminiApiKey.trim().isEmpty) {
-      throw const FoodLookupException(
-        LookupFailureKind.missingApiKey,
-        'Not found in Open Food Facts, and no Gemini API key is set in Settings.',
-      );
-    }
-
-    return lookupWithGemini(
-      query: query,
-      apiKey: geminiApiKey,
-      model: geminiModel,
-    );
-  }
-
-  /// Checks that every significant word in the user's query appears in the product name,
-  /// preventing loose false matches like "ikan bilis" -> "Perencah Ikan Bakar".
   static bool matchesProductName(String query, String productName) {
     final normalizedName = productName.toLowerCase();
     final tokens = query
@@ -120,16 +86,15 @@ class FoodLookupService {
     return tokens.every(normalizedName.contains);
   }
 
-  /// Checks if an Open Food Facts product name is an exact match for the query.
   static bool isExactProductMatch(String query, String productName) {
     final q = query.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
     final p = productName.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
     return q == p;
   }
 
-  /// Returns up to 5 matching Open Food Facts products (no AI tokens).
   Future<List<RemoteFoodResult>> searchOpenFoodFactsCandidates(
-      String query) async {
+    String query,
+  ) async {
     final uri = Uri.https('world.openfoodfacts.org', '/cgi/search.pl', {
       'search_terms': query,
       'search_simple': '1',
@@ -206,13 +171,288 @@ class FoodLookupService {
     return results;
   }
 
-  Future<RemoteFoodResult?> searchOpenFoodFacts(String query) async {
-    final list = await searchOpenFoodFactsCandidates(query);
-    return list.isEmpty ? null : list.first;
+  // --- Dynamic Model Discovery (cached in AiConfigStore) ---
+
+  static bool isUsableChatModelId(String id) {
+    final lower = id.toLowerCase();
+    const blocked = [
+      'tts',
+      'image',
+      'imagen',
+      'veo',
+      'lyria',
+      'transcribe',
+      'whisper',
+      'dall-e',
+      'embedding',
+      'embed',
+      'moderation',
+      'guard',
+      'audio',
+      'realtime',
+      'sora',
+      'robotics',
+      'computer-use',
+      'aqa',
+      'thinking',
+      'reasoner',
+      'deep-research',
+      'deepseek-r1',
+      'qwq',
+      'o1-',
+      'o3-',
+      'o4-',
+      'babbage',
+      'davinci',
+      'search-preview',
+      'codex',
+      'customtools',
+      'antigravity',
+    ];
+    if (lower == 'o1' || lower == 'o3' || lower == 'o4') return false;
+    for (final b in blocked) {
+      if (lower.contains(b)) return false;
+    }
+    // Retired Gemini 2.5 models for new keys
+    if (lower == 'gemini-2.5-flash' || lower == 'gemini-2.5-pro') return false;
+    return true;
   }
 
-  /// Always prefers Google AI Studio (`generativelanguage.googleapis.com`),
-  /// which supports both `AIza...` and new `AQ....` AI Studio keys.
+  static bool inferCameraSupport(
+    AiProviderKind provider,
+    String modelId, {
+    String? modality,
+  }) {
+    if (modality != null && modality.toLowerCase().contains('image')) {
+      return true;
+    }
+    final lower = modelId.toLowerCase();
+    return switch (provider) {
+      AiProviderKind.gemini =>
+        lower.contains('gemini') || lower.contains('gemma-4'),
+      AiProviderKind.anthropic => lower.contains('claude'),
+      AiProviderKind.openai => lower.contains('gpt-4o') ||
+          lower.contains('gpt-4.1') ||
+          lower.contains('gpt-4.5') ||
+          lower.contains('gpt-5') ||
+          lower.contains('vision'),
+      AiProviderKind.xai => lower.contains('vision') ||
+          lower.contains('grok-3') ||
+          lower.contains('grok-4'),
+      AiProviderKind.groq ||
+      AiProviderKind.openrouter ||
+      AiProviderKind.custom =>
+        lower.contains('vision') ||
+            lower.contains('-vl') ||
+            lower.contains('llama-4') ||
+            lower.contains('pixtral') ||
+            lower.contains('llava') ||
+            lower.contains('gpt-4o') ||
+            lower.contains('gpt-4.1') ||
+            lower.contains('gpt-5') ||
+            lower.contains('claude-3') ||
+            lower.contains('claude-4') ||
+            lower.contains('gemini'),
+    };
+  }
+
+  /// Fetches and filters usable models for the given API key & provider.
+  Future<List<AiModelInfo>> discoverModels(AiConfig config) async {
+    final key = config.apiKey?.trim();
+    if (key == null || key.isEmpty) {
+      throw const FoodLookupException(
+        LookupFailureKind.missingApiKey,
+        'Enter an API key first.',
+      );
+    }
+
+    try {
+      if (config.provider == AiProviderKind.gemini) {
+        return await _discoverGeminiModels(key);
+      }
+      if (config.provider == AiProviderKind.anthropic) {
+        return await _discoverAnthropicModels(key);
+      }
+      return await _discoverOpenAiCompatibleModels(
+        apiKey: key,
+        baseUrl: config.effectiveBaseUrl,
+        provider: config.provider,
+      );
+    } on SocketException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'No internet connection while checking models.',
+      );
+    } on TimeoutException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'Timed out while fetching models.',
+      );
+    }
+  }
+
+  Future<List<AiModelInfo>> _discoverGeminiModels(String apiKey) async {
+    final uri =
+        Uri.https('generativelanguage.googleapis.com', '/v1beta/models');
+    final resp = await _client
+        .get(uri, headers: {'x-goog-api-key': apiKey})
+        .timeout(const Duration(seconds: 12));
+
+    if (resp.statusCode == 400 ||
+        resp.statusCode == 401 ||
+        resp.statusCode == 403) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidApiKey,
+        _extractApiErrorMessage(resp.body) ?? 'Invalid Gemini API key.',
+      );
+    }
+    if (resp.statusCode != 200) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidResponse,
+        'Could not list Gemini models (HTTP ${resp.statusCode}).',
+      );
+    }
+
+    final decoded = jsonDecode(resp.body);
+    if (decoded is! Map || decoded['models'] is! List) return [];
+
+    final preferred = <AiModelInfo>[];
+    final others = <AiModelInfo>[];
+    for (final m in decoded['models'] as List) {
+      if (m is! Map) continue;
+      final methods = m['supportedGenerationMethods'];
+      if (methods is! List || !methods.contains('generateContent')) continue;
+      final rawName = (m['name'] ?? '').toString();
+      final id = rawName.startsWith('models/')
+          ? rawName.substring('models/'.length)
+          : rawName;
+      if (id.isEmpty || !isUsableChatModelId(id)) continue;
+
+      final info = AiModelInfo(
+        id: id,
+        supportsCamera: inferCameraSupport(AiProviderKind.gemini, id),
+      );
+      if (id == 'gemini-3.5-flash-lite') {
+        preferred.insert(0, info);
+      } else if (id.contains('flash-lite') || id.contains('flash')) {
+        preferred.add(info);
+      } else {
+        others.add(info);
+      }
+    }
+    return [...preferred, ...others];
+  }
+
+  Future<List<AiModelInfo>> _discoverAnthropicModels(String apiKey) async {
+    final uri = Uri.https('api.anthropic.com', '/v1/models');
+    final resp = await _client.get(
+      uri,
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+    ).timeout(const Duration(seconds: 12));
+
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidApiKey,
+        _extractApiErrorMessage(resp.body) ?? 'Invalid Anthropic API key.',
+      );
+    }
+    if (resp.statusCode != 200) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidResponse,
+        'Could not list Claude models (HTTP ${resp.statusCode}).',
+      );
+    }
+
+    final decoded = jsonDecode(resp.body);
+    if (decoded is! Map || decoded['data'] is! List) return [];
+
+    final models = <AiModelInfo>[];
+    for (final m in decoded['data'] as List) {
+      if (m is! Map) continue;
+      final id = (m['id'] ?? '').toString().trim();
+      if (id.isEmpty || !isUsableChatModelId(id)) continue;
+      models.add(
+        AiModelInfo(
+          id: id,
+          supportsCamera: inferCameraSupport(AiProviderKind.anthropic, id),
+        ),
+      );
+    }
+    return models;
+  }
+
+  Future<List<AiModelInfo>> _discoverOpenAiCompatibleModels({
+    required String apiKey,
+    required String baseUrl,
+    required AiProviderKind provider,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const FoodLookupException(
+        LookupFailureKind.invalidApiKey,
+        'Please enter the provider Base URL (e.g. https://api.example.com/v1).',
+      );
+    }
+    final uri = Uri.parse('$baseUrl/models');
+    final resp = await _client.get(
+      uri,
+      headers: {'Authorization': 'Bearer $apiKey'},
+    ).timeout(const Duration(seconds: 12));
+
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidApiKey,
+        _extractApiErrorMessage(resp.body) ?? 'API key rejected.',
+      );
+    }
+    if (resp.statusCode != 200) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidResponse,
+        'Could not list models (HTTP ${resp.statusCode}).',
+      );
+    }
+
+    final decoded = jsonDecode(resp.body);
+    final rawList = decoded is Map ? decoded['data'] : decoded;
+    if (rawList is! List) return [];
+
+    final freeOrFast = <AiModelInfo>[];
+    final rest = <AiModelInfo>[];
+
+    for (final m in rawList) {
+      if (m is! Map) continue;
+      final id = (m['id'] ?? '').toString().trim();
+      if (id.isEmpty || !isUsableChatModelId(id)) continue;
+      if (provider == AiProviderKind.openai &&
+          !id.toLowerCase().contains('gpt')) {
+        continue;
+      }
+
+      String? modality;
+      if (m['architecture'] is Map) {
+        modality = m['architecture']['modality']?.toString();
+      }
+      final info = AiModelInfo(
+        id: id,
+        supportsCamera: inferCameraSupport(provider, id, modality: modality),
+      );
+      if (id.endsWith(':free') ||
+          id.contains('mini') ||
+          id.contains('flash') ||
+          id.contains('instant')) {
+        freeOrFast.add(info);
+      } else {
+        rest.add(info);
+      }
+    }
+
+    return [...freeOrFast, ...rest].take(40).toList();
+  }
+
+  // --- Universal AI Nutrition Lookup ---
+
   static Uri buildGeminiUri({
     required String model,
     bool vertexExpress = false,
@@ -230,69 +470,7 @@ class FoodLookupService {
     );
   }
 
-  /// Queries `/v1beta/models` on Google AI Studio to find live `generateContent`
-  /// Flash models for the user's key (so retired model IDs never cause 404).
-  Future<List<String>> _discoverLiveFlashModels(String apiKey) async {
-    try {
-      final uri = Uri.https(
-        'generativelanguage.googleapis.com',
-        '/v1beta/models',
-      );
-      final resp = await _client.get(
-        uri,
-        headers: {'x-goog-api-key': apiKey},
-      ).timeout(const Duration(seconds: 8));
-      if (resp.statusCode != 200) return [];
-      final decoded = jsonDecode(resp.body);
-      if (decoded is! Map || decoded['models'] is! List) return [];
-
-      final flashModels = <String>[];
-      final otherModels = <String>[];
-      for (final m in decoded['models'] as List) {
-        if (m is! Map) continue;
-        final methods = m['supportedGenerationMethods'];
-        if (methods is! List || !methods.contains('generateContent')) continue;
-        final rawName = (m['name'] ?? '').toString();
-        final id = rawName.startsWith('models/')
-            ? rawName.substring('models/'.length)
-            : rawName;
-        if (id.isEmpty) continue;
-        final lower = id.toLowerCase();
-        // Skip TTS, image-only, transcribe, and specialized non-JSON models
-        if (lower.contains('tts') ||
-            lower.contains('image') ||
-            lower.contains('transcribe') ||
-            lower.contains('robotics') ||
-            lower.contains('computer-use') ||
-            lower.contains('lyria')) {
-          continue;
-        }
-        if (lower.contains('flash-lite')) {
-          flashModels.insert(0, id);
-        } else if (lower.contains('flash')) {
-          flashModels.add(id);
-        } else if (lower.contains('gemini')) {
-          otherModels.add(id);
-        }
-      }
-      return [...flashModels, ...otherModels];
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<RemoteFoodResult> lookupWithGemini({
-    required String query,
-    required String apiKey,
-    required String model,
-  }) async {
-    final trimmedKey = apiKey.trim();
-    final rawModel = model.trim();
-    final primaryModel = (rawModel.isEmpty || rawModel == 'gemini-2.5-flash')
-        ? defaultModel
-        : rawModel;
-
-    final prompt = '''
+  String _nutritionPrompt(String query) => '''
 Estimate nutrition per 100g for the food: "$query" (Indonesian or international dish).
 Return ONLY valid JSON with this exact schema (use null if unknown, never invent zeros for unknown):
 {
@@ -312,12 +490,57 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
 }
 ''';
 
+  Future<RemoteFoodResult> lookupWithAi({
+    required String query,
+    required AiConfig config,
+  }) async {
+    final key = config.apiKey?.trim();
+    if (key == null || key.isEmpty) {
+      throw const FoodLookupException(
+        LookupFailureKind.missingApiKey,
+        'No AI API key is set in Settings.',
+      );
+    }
+
+    if (config.provider == AiProviderKind.gemini) {
+      return _lookupWithGemini(
+        query: query,
+        apiKey: key,
+        model: config.selectedModel,
+      );
+    }
+    if (config.provider == AiProviderKind.anthropic) {
+      return _lookupWithAnthropic(
+        query: query,
+        apiKey: key,
+        model: config.selectedModel,
+      );
+    }
+    return _lookupWithOpenAiCompatible(
+      query: query,
+      apiKey: key,
+      baseUrl: config.effectiveBaseUrl,
+      model: config.selectedModel,
+      sourceName: config.providerDisplayName,
+    );
+  }
+
+  Future<RemoteFoodResult> _lookupWithGemini({
+    required String query,
+    required String apiKey,
+    required String model,
+  }) async {
+    final primaryModel =
+        (model.trim().isEmpty || model.trim() == 'gemini-2.5-flash')
+            ? defaultModel
+            : model.trim();
+
     final requestBody = jsonEncode({
       'contents': [
         {
           'role': 'user',
           'parts': [
-            {'text': prompt},
+            {'text': _nutritionPrompt(query)},
           ],
         },
       ],
@@ -327,89 +550,177 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
       },
     });
 
-    Future<http.Response> sendPost(Uri uri) async {
-      try {
-        return await _client
-            .post(
-              uri,
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': trimmedKey,
-              },
-              body: requestBody,
-            )
-            .timeout(const Duration(seconds: 18));
-      } on SocketException {
-        throw const FoodLookupException(
-          LookupFailureKind.offline,
-          'No internet connection. Your text is kept — retry when online or save as Pending lookup.',
-        );
-      } on TimeoutException {
-        throw const FoodLookupException(
-          LookupFailureKind.offline,
-          'Request timed out. Check your connection and retry.',
-        );
-      }
+    http.Response response;
+    try {
+      response = await _client
+          .post(
+            buildGeminiUri(model: primaryModel),
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: requestBody,
+          )
+          .timeout(const Duration(seconds: 18));
+    } on SocketException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'No internet connection. Your text is kept — retry when online or save as Pending lookup.',
+      );
+    } on TimeoutException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'Request timed out. Check your connection and retry.',
+      );
     }
 
-    // 1. Try Google AI Studio first with the configured model
-    var response = await sendPost(buildGeminiUri(model: primaryModel));
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return parseGeminiNutritionResponse(response.body, fallbackName: query);
     }
+    _throwHttpError('Gemini', response);
+  }
 
-    // 2. If 404 (model retired/not found), discover live models on their AI Studio key
-    if (response.statusCode == 404) {
-      final liveModels = await _discoverLiveFlashModels(trimmedKey);
-      final candidates = <String>[
-        ...liveModels,
-        ..._fallbackModels,
-      ].where((m) => m != primaryModel).toSet().toList();
-
-      for (final candidate in candidates.take(5)) {
-        response = await sendPost(buildGeminiUri(model: candidate));
-        if (response.statusCode >= 200 && response.statusCode < 300) {
-          return parseGeminiNutritionResponse(
-            response.body,
-            fallbackName: query,
-          );
-        }
-        if (response.statusCode != 404) break;
-      }
-    }
-
-    // 3. If AI Studio returned 401/403 and key is AQ.*, try Vertex AI Express Mode once
-    if ((response.statusCode == 401 || response.statusCode == 403) &&
-        trimmedKey.startsWith('AQ.')) {
-      final vertexResp = await sendPost(
-        buildGeminiUri(model: primaryModel, vertexExpress: true),
+  Future<RemoteFoodResult> _lookupWithAnthropic({
+    required String query,
+    required String apiKey,
+    required String model,
+  }) async {
+    final uri = Uri.https('api.anthropic.com', '/v1/messages');
+    http.Response response;
+    try {
+      response = await _client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': apiKey,
+              'anthropic-version': '2023-06-01',
+            },
+            body: jsonEncode({
+              'model': model,
+              'max_tokens': 512,
+              'messages': [
+                {'role': 'user', 'content': _nutritionPrompt(query)},
+              ],
+            }),
+          )
+          .timeout(const Duration(seconds: 18));
+    } on SocketException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'No internet connection. Your text is kept — retry or save as Pending lookup.',
       );
-      if (vertexResp.statusCode >= 200 && vertexResp.statusCode < 300) {
-        return parseGeminiNutritionResponse(
-          vertexResp.body,
-          fallbackName: query,
-        );
-      }
+    } on TimeoutException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'Request timed out. Check your connection and retry.',
+      );
     }
 
-    final errorDetail = _extractApiErrorMessage(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _throwHttpError('Claude', response);
+    }
+
+    final outer = jsonDecode(response.body);
+    final text = outer is Map && outer['content'] is List
+        ? (outer['content'] as List).first['text']?.toString()
+        : null;
+    if (text == null || text.trim().isEmpty) {
+      throw const FoodLookupException(
+        LookupFailureKind.invalidResponse,
+        'Empty response from Claude.',
+      );
+    }
+    return parseJsonTextToFood(
+      text,
+      fallbackName: query,
+      source: 'Anthropic Claude',
+    );
+  }
+
+  Future<RemoteFoodResult> _lookupWithOpenAiCompatible({
+    required String query,
+    required String apiKey,
+    required String baseUrl,
+    required String model,
+    required String sourceName,
+  }) async {
+    final uri = Uri.parse('$baseUrl/chat/completions');
+    http.Response response;
+    try {
+      response = await _client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $apiKey',
+            },
+            body: jsonEncode({
+              'model': model,
+              'temperature': 0.2,
+              'messages': [
+                {
+                  'role': 'system',
+                  'content':
+                      'You are a nutrition database assistant. Always reply with valid JSON only.',
+                },
+                {'role': 'user', 'content': _nutritionPrompt(query)},
+              ],
+            }),
+          )
+          .timeout(const Duration(seconds: 18));
+    } on SocketException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'No internet connection. Your text is kept — retry or save as Pending lookup.',
+      );
+    } on TimeoutException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'Request timed out. Check your connection and retry.',
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _throwHttpError(sourceName, response);
+    }
+
+    final outer = jsonDecode(response.body);
+    final text = outer is Map && outer['choices'] is List
+        ? (outer['choices'] as List).first['message']?['content']?.toString()
+        : null;
+    if (text == null || text.trim().isEmpty) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidResponse,
+        'Empty response from $sourceName.',
+      );
+    }
+    return parseJsonTextToFood(
+      text,
+      fallbackName: query,
+      source: sourceName,
+    );
+  }
+
+  Never _throwHttpError(String providerName, http.Response response) {
+    final detail = _extractApiErrorMessage(response.body);
     if (response.statusCode == 400 ||
         response.statusCode == 401 ||
         response.statusCode == 403) {
       throw FoodLookupException(
         LookupFailureKind.invalidApiKey,
-        'Gemini rejected your API key (${response.statusCode}): ${errorDetail ?? 'Check Settings → Gemini AI.'}',
+        '$providerName rejected your API key (${response.statusCode}): ${detail ?? 'Check Settings → AI.'}',
       );
     }
     if (response.statusCode == 429) {
-      throw const FoodLookupException(
+      throw FoodLookupException(
         LookupFailureKind.quotaExceeded,
-        'Gemini free-tier quota limit reached. Wait a moment and retry, or enter manually.',
+        '$providerName rate limit reached. Wait a moment and retry, or enter manually.',
       );
     }
     throw FoodLookupException(
       LookupFailureKind.invalidResponse,
-      'Gemini returned HTTP ${response.statusCode}${errorDetail != null ? ': $errorDetail' : '.'}',
+      '$providerName returned HTTP ${response.statusCode}${detail != null ? ': $detail' : '.'}',
     );
   }
 
@@ -424,7 +735,6 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
     return null;
   }
 
-  /// Exposed for unit testing structured JSON parsing & validation.
   static RemoteFoodResult parseGeminiNutritionResponse(
     String rawBody, {
     required String fallbackName,
@@ -450,11 +760,31 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
         'Empty response from Gemini.',
       );
     }
+    return parseJsonTextToFood(
+      text,
+      fallbackName: fallbackName,
+      source: 'gemini',
+    );
+  }
 
-    final cleaned = text
+  static RemoteFoodResult parseJsonTextToFood(
+    String rawText, {
+    required String fallbackName,
+    required String source,
+  }) {
+    var cleaned = rawText
         .trim()
         .replaceAll(RegExp(r'^```json\s*'), '')
+        .replaceAll(RegExp(r'^```\s*'), '')
         .replaceAll(RegExp(r'\s*```$'), '');
+
+    // Extract JSON block if model included any prose around it
+    final startObj = cleaned.indexOf('{');
+    final endObj = cleaned.lastIndexOf('}');
+    if (startObj != -1 && endObj > startObj && !cleaned.startsWith('[')) {
+      cleaned = cleaned.substring(startObj, endObj + 1);
+    }
+
     final decoded = jsonDecode(cleaned);
     final Map<String, dynamic> data;
     if (decoded is Map<String, dynamic>) {
@@ -466,7 +796,7 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
     } else {
       throw const FoodLookupException(
         LookupFailureKind.invalidResponse,
-        'Gemini did not return a JSON object.',
+        'AI did not return a JSON object.',
       );
     }
 
@@ -476,7 +806,7 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
 
     return RemoteFoodResult(
       name: name.isEmpty ? fallbackName : name,
-      source: 'gemini',
+      source: source,
       isAiEstimate: true,
       kcalPer100g: _validRange(_numOrNull(data['kcal_per_100g']), 0, 1000),
       carbsPer100g: _validRange(_numOrNull(data['carbs_per_100g']), 0, 100),

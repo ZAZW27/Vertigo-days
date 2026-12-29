@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remah/core/services/ai_provider_config.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -123,6 +124,32 @@ void main() {
         vertexExpress: true,
       ).host,
       'aiplatform.googleapis.com',
+    );
+
+    // Provider auto-detection, model filtering, and (+ camera) tagging
+    expect(AiConfig.detectProvider('AQ.Abc123'), AiProviderKind.gemini);
+    expect(AiConfig.detectProvider('AIzaSy123'), AiProviderKind.gemini);
+    expect(AiConfig.detectProvider('sk-ant-api03-123'), AiProviderKind.anthropic);
+    expect(AiConfig.detectProvider('gsk_abc123'), AiProviderKind.groq);
+    expect(AiConfig.detectProvider('sk-or-v1-abc'), AiProviderKind.openrouter);
+    expect(AiConfig.detectProvider('xai-abc123'), AiProviderKind.xai);
+    expect(AiConfig.detectProvider('sk-proj-abc'), AiProviderKind.openai);
+    expect(AiConfig.detectProvider('custom-host-key'), AiProviderKind.custom);
+
+    expect(FoodLookupService.isUsableChatModelId('gemini-3.5-flash-lite'), isTrue);
+    expect(FoodLookupService.isUsableChatModelId('gemini-2.5-flash-preview-tts'), isFalse);
+    expect(FoodLookupService.isUsableChatModelId('deepseek-r1'), isFalse);
+    expect(FoodLookupService.isUsableChatModelId('o3-mini'), isFalse);
+
+    expect(
+      const AiModelInfo(id: 'gemini-3.5-flash-lite', supportsCamera: true)
+          .displayName,
+      'gemini-3.5-flash-lite (+ camera)',
+    );
+    expect(
+      const AiModelInfo(id: 'llama-3.3-70b-versatile', supportsCamera: false)
+          .displayName,
+      'llama-3.3-70b-versatile',
     );
   });
 

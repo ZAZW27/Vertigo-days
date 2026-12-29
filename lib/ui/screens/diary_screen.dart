@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
+import 'package:remah/core/services/ai_provider_config.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
-import 'package:remah/core/services/secure_key_store.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -25,7 +25,7 @@ class DiaryScreen extends StatefulWidget {
 class _DiaryScreenState extends State<DiaryScreen> {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
   final FoodLookupService _lookupService = FoodLookupService();
-  final SecureKeyStore _keyStore = SecureKeyStore();
+  final AiConfigStore _aiStore = AiConfigStore();
   DateTime _selectedDate = DateTime.now();
   int _dateDirection = 1;
   final _inputController = TextEditingController();
@@ -211,8 +211,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
       //    if only packaged/different names match (e.g. "ikan bakar" -> "Perencah Ikan Bakar"),
       //    ask "Want something specific?" before changing the name; No -> Gemini generic estimate.
       if (chosenFood == null) {
-        final settings = await widget.db.getSettings();
-        final apiKey = await _keyStore.getGeminiApiKey();
+        final aiConfig = await _aiStore.load();
 
         setState(() {
           _lookingUpOnline = true;
@@ -255,23 +254,22 @@ class _DiaryScreenState extends State<DiaryScreen> {
             }
           }
 
-          // If user chose generic ("No") or OFF had no matches -> Gemini fallback
+          // If user chose generic ("No") or OFF had no matches -> AI fallback
           if (remote == null) {
-            if (apiKey == null || apiKey.trim().isEmpty) {
+            if (!aiConfig.hasKey) {
               lookupError =
-                  'No exact Open Food Facts match, and no Gemini API key is set in Settings.';
+                  'No exact Open Food Facts match, and no AI API key is set in Settings.';
             } else {
               if (mounted) {
                 setState(() {
                   _lookingUpOnline = true;
                   _statusBanner =
-                      'Estimating "${parsed.query}" with Gemini...';
+                      'Estimating "${parsed.query}" with ${aiConfig.providerDisplayName}...';
                 });
               }
-              remote = await _lookupService.lookupWithGemini(
+              remote = await _lookupService.lookupWithAi(
                 query: parsed.query,
-                apiKey: apiKey,
-                model: settings.geminiModel,
+                config: aiConfig,
               );
             }
           }
@@ -377,8 +375,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   }
 
   Future<void> _resolvePendingItem(EntryItem pendingItem) async {
-    final settings = await widget.db.getSettings();
-    final apiKey = await _keyStore.getGeminiApiKey();
+    final aiConfig = await _aiStore.load();
 
     setState(() {
       _lookingUpOnline = true;
@@ -388,11 +385,22 @@ class _DiaryScreenState extends State<DiaryScreen> {
     RemoteFoodResult? remote;
     String? err;
     try {
-      remote = await _lookupService.lookupOnline(
-        query: pendingItem.name,
-        geminiApiKey: apiKey,
-        geminiModel: settings.geminiModel,
-      );
+      final off = await _lookupService
+          .searchOpenFoodFactsCandidates(pendingItem.name);
+      final exact = off
+          .where((c) =>
+              FoodLookupService.isExactProductMatch(pendingItem.name, c.name))
+          .firstOrNull;
+      if (exact != null) {
+        remote = exact;
+      } else if (aiConfig.hasKey) {
+        remote = await _lookupService.lookupWithAi(
+          query: pendingItem.name,
+          config: aiConfig,
+        );
+      } else {
+        err = 'No exact Open Food Facts match and no AI API key set.';
+      }
     } on FoodLookupException catch (e) {
       err = e.message;
     } catch (e) {
