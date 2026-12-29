@@ -631,15 +631,12 @@ class _DiaryScreenState extends State<DiaryScreen> {
   }
 
   Future<void> _editEntryItem(EntryItem item) async {
-    final updated = await showDialog<double>(
-      context: context,
-      builder: (context) => _EditGramsDialog(
-        title: 'Edit ${item.name}',
-        initialGrams: item.grams ?? 100,
-      ),
+    final saved = await showEditDiaryItemSheet(
+      context,
+      repo: _repo,
+      item: item,
     );
-    if (updated != null && updated > 0) {
-      await _repo.updateEntryItemGrams(item, updated);
+    if (saved == true) {
       await _loadAll();
     }
   }

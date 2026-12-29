@@ -469,6 +469,56 @@ class VertigoRepository {
     }
   }
 
+  /// Detailed edit for a Diary entry item (quantity/grams, portionLabel, and
+  /// optional advanced per-100g nutrition + optional global saved-food update).
+  Future<void> updateEntryItemDetailed({
+    required EntryItem item,
+    required String name,
+    required double newGrams,
+    String? portionLabel,
+    double? kcalPer100g,
+    double? carbsPer100g,
+    double? proteinPer100g,
+    double? fatPer100g,
+    String? benefitNote,
+    bool updateSavedFoodGlobally = false,
+  }) async {
+    if (newGrams <= 0) return;
+    final f = newGrams / 100.0;
+    final ratio =
+        (item.grams != null && item.grams! > 0) ? newGrams / item.grams! : 1.0;
+
+    await (db.update(db.entryItems)..where((t) => t.id.equals(item.id))).write(
+      EntryItemsCompanion(
+        name: Value(name),
+        grams: Value(newGrams),
+        portionLabel: Value(portionLabel),
+        kcal: Value(kcalPer100g != null ? kcalPer100g * f : null),
+        carbs: Value(carbsPer100g != null ? carbsPer100g * f : null),
+        protein: Value(proteinPer100g != null ? proteinPer100g * f : null),
+        fat: Value(fatPer100g != null ? fatPer100g * f : null),
+        fiber: Value(item.fiber != null ? item.fiber! * ratio : null),
+        sugar: Value(item.sugar != null ? item.sugar! * ratio : null),
+        sodiumMg: Value(item.sodiumMg != null ? item.sodiumMg! * ratio : null),
+      ),
+    );
+
+    if (updateSavedFoodGlobally && item.foodId != null) {
+      await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
+          .write(
+        FoodsCompanion(
+          name: Value(name),
+          kcalPer100g: Value(kcalPer100g),
+          carbsPer100g: Value(carbsPer100g),
+          proteinPer100g: Value(proteinPer100g),
+          fatPer100g: Value(fatPer100g),
+          benefitNote: Value(benefitNote),
+        ),
+      );
+      await db.syncFoodFts(item.foodId!);
+    }
+  }
+
   Future<void> deleteEntry(int entryId) async {
     await (db.delete(db.entries)..where((t) => t.id.equals(entryId))).go();
   }

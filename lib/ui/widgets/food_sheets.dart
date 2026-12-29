@@ -644,11 +644,8 @@ class _ReviewRemoteFoodBody extends StatefulWidget {
 class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
   late final TextEditingController _nameC =
       TextEditingController(text: widget.result.name);
-  late final TextEditingController _gramsC = TextEditingController(
-    text: (widget.initialGrams ?? widget.result.defaultPortionGrams ?? 100)
-        .round()
-        .toString(),
-  );
+  late final TextEditingController _gramsC;
+  late final TextEditingController _qtyC;
   late final TextEditingController _kcalC = TextEditingController(
     text: widget.result.kcalPer100g?.round().toString() ?? '',
   );
@@ -664,10 +661,30 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
   late final TextEditingController _noteC =
       TextEditingController(text: widget.result.benefitNote ?? '');
 
+  bool _showAdvanced = false;
+  bool _syncing = false;
+
+  double get _pieceGrams =>
+      (widget.result.defaultPortionGrams != null &&
+              widget.result.defaultPortionGrams! > 0)
+          ? widget.result.defaultPortionGrams!
+          : 100.0;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialG =
+        widget.initialGrams ?? widget.result.defaultPortionGrams ?? 100.0;
+    final initialQty = initialG / _pieceGrams;
+    _gramsC = TextEditingController(text: _fmtNum(initialG));
+    _qtyC = TextEditingController(text: _fmtNum(initialQty));
+  }
+
   @override
   void dispose() {
     _nameC.dispose();
     _gramsC.dispose();
+    _qtyC.dispose();
     _kcalC.dispose();
     _carbsC.dispose();
     _proteinC.dispose();
@@ -676,9 +693,38 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
     super.dispose();
   }
 
+  String _fmtNum(double v) =>
+      (v - v.round()).abs() < 0.05 ? '${v.round()}' : v.toStringAsFixed(1);
+
   double? _opt(TextEditingController c) {
     final t = c.text.trim().replaceAll(',', '.');
     return t.isEmpty ? null : double.tryParse(t);
+  }
+
+  void _onQtyChanged(String text) {
+    if (_syncing) return;
+    final q = double.tryParse(text.trim().replaceAll(',', '.'));
+    if (q == null || q <= 0) {
+      setState(() {});
+      return;
+    }
+    _syncing = true;
+    _gramsC.text = _fmtNum(q * _pieceGrams);
+    _syncing = false;
+    setState(() {});
+  }
+
+  void _onGramsChanged(String text) {
+    if (_syncing) return;
+    final g = double.tryParse(text.trim().replaceAll(',', '.'));
+    if (g == null || g <= 0) {
+      setState(() {});
+      return;
+    }
+    _syncing = true;
+    _qtyC.text = _fmtNum(g / _pieceGrams);
+    _syncing = false;
+    setState(() {});
   }
 
   Future<void> _confirm() async {
@@ -719,9 +765,7 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
     if (pieceGrams != null && pieceGrams > 0) {
       final pcs = grams / pieceGrams;
       if ((pcs - 1.0).abs() >= 0.05) {
-        final pcsStr =
-            (pcs - pcs.round()).abs() < 0.05 ? '${pcs.round()}' : pcs.toStringAsFixed(1);
-        computedPortionLabel = '$pcsStr pcs';
+        computedPortionLabel = '${_fmtNum(pcs)} pcs';
       }
     }
 
@@ -754,7 +798,12 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
     );
   }
 
-  Widget _field(String label, TextEditingController c, {bool isText = false}) {
+  Widget _field(
+    String label,
+    TextEditingController c, {
+    bool isText = false,
+    ValueChanged<String>? onChanged,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
@@ -763,6 +812,7 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
       ),
       child: TextField(
         controller: c,
+        onChanged: onChanged ?? (_) => setState(() {}),
         keyboardType: isText
             ? TextInputType.text
             : const TextInputType.numberWithOptions(decimal: true),
@@ -782,6 +832,14 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
   Widget build(BuildContext context) {
     final badge =
         widget.result.isAiEstimate ? 'AI estimate' : 'Open Food Facts';
+    final grams = _opt(_gramsC) ?? 0;
+    final f = grams / 100.0;
+    final kcal100 = _opt(_kcalC);
+    final carbs100 = _opt(_carbsC);
+    final protein100 = _opt(_proteinC);
+    final fat100 = _opt(_fatC);
+    final pieceLabel = widget.result.defaultPortionLabel ?? '1 piece';
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
         16,
@@ -811,36 +869,490 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
               ],
             ),
             const SizedBox(height: 6),
-            const Text(
-              'Check and adjust any numbers (per 100 g) before adding to your Diary.',
+            Text(
+              '${_nameC.text.trim().isEmpty ? widget.result.name : _nameC.text.trim()} · $pieceLabel = ${_fmtNum(_pieceGrams)} g',
               style: RemahTypography.caption,
             ),
             const SizedBox(height: 12),
-            _field('Food name', _nameC, isText: true),
-            const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(child: _field('Grams eaten', _gramsC)),
+                Expanded(
+                  child: _field(
+                    'Quantity (pcs)',
+                    _qtyC,
+                    onChanged: _onQtyChanged,
+                  ),
+                ),
                 const SizedBox(width: 8),
-                Expanded(child: _field('kcal / 100g', _kcalC)),
+                Expanded(
+                  child: _field(
+                    'Grams eaten (g)',
+                    _gramsC,
+                    onChanged: _onGramsChanged,
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 8),
-            Row(
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
-                Expanded(child: _field('Carbs / 100g', _carbsC)),
-                const SizedBox(width: 8),
-                Expanded(child: _field('Protein / 100g', _proteinC)),
-                const SizedBox(width: 8),
-                Expanded(child: _field('Fat / 100g', _fatC)),
+                RemahNutrientChip(
+                  label: kcal100 != null
+                      ? '${(kcal100 * f).round()} kcal'
+                      : '- kcal',
+                  highlighted: true,
+                ),
+                RemahNutrientChip(
+                  label: carbs100 != null
+                      ? 'C ${(carbs100 * f).toStringAsFixed(1)}g'
+                      : 'C -',
+                ),
+                RemahNutrientChip(
+                  label: protein100 != null
+                      ? 'P ${(protein100 * f).toStringAsFixed(1)}g'
+                      : 'P -',
+                ),
+                RemahNutrientChip(
+                  label: fat100 != null
+                      ? 'F ${(fat100 * f).toStringAsFixed(1)}g'
+                      : 'F -',
+                ),
               ],
             ),
-            const SizedBox(height: 8),
-            _field('Benefit note', _noteC, isText: true),
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: () => setState(() => _showAdvanced = !_showAdvanced),
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _showAdvanced
+                          ? Icons.expand_less_rounded
+                          : Icons.tune_rounded,
+                      size: 16,
+                      color: RemahColors.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _showAdvanced
+                          ? 'Hide advanced options'
+                          : 'Advanced options (name & macros / 100g)',
+                      style: RemahTypography.caption.copyWith(
+                        color: RemahColors.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_showAdvanced) ...[
+              const SizedBox(height: 8),
+              _field('Food name', _nameC, isText: true),
+              const SizedBox(height: 8),
+              _field('kcal / 100g', _kcalC),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: _field('Carbs / 100g', _carbsC)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _field('Protein / 100g', _proteinC)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _field('Fat / 100g', _fatC)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _field('Benefit note', _noteC, isText: true),
+            ],
             const SizedBox(height: 16),
             RemahPrimaryButton(
               label: 'Confirm & add to Diary',
               onPressed: _confirm,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Detailed Diary item editor with synced Quantity (pcs) <-> Grams,
+/// collapsible Advanced options (name & per-100g macros), and optional
+/// global update to the saved food library for future logs.
+Future<bool?> showEditDiaryItemSheet(
+  BuildContext context, {
+  required VertigoRepository repo,
+  required EntryItem item,
+}) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) => _EditDiaryItemBody(repo: repo, item: item),
+  );
+}
+
+class _EditDiaryItemBody extends StatefulWidget {
+  const _EditDiaryItemBody({required this.repo, required this.item});
+
+  final VertigoRepository repo;
+  final EntryItem item;
+
+  @override
+  State<_EditDiaryItemBody> createState() => _EditDiaryItemBodyState();
+}
+
+class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
+  late final TextEditingController _nameC;
+  late final TextEditingController _gramsC;
+  late final TextEditingController _qtyC;
+  late final TextEditingController _kcalC;
+  late final TextEditingController _carbsC;
+  late final TextEditingController _proteinC;
+  late final TextEditingController _fatC;
+  late final TextEditingController _noteC;
+
+  double _pieceGrams = 100.0;
+  String? _basePortionLabel;
+  bool _showAdvanced = false;
+  bool _updateGlobally = false;
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final item = widget.item;
+    final g = (item.grams != null && item.grams! > 0) ? item.grams! : 100.0;
+    final factor = 100.0 / g;
+
+    // Infer initial piece weight from portionLabel if available (e.g. "10 pcs" -> g / 10)
+    final qtyMatch = RegExp(r'^(\d+(?:\.\d+)?)\s*(?:pcs|x|×)\b', caseSensitive: false)
+        .firstMatch((item.portionLabel ?? '').trim());
+    if (qtyMatch != null) {
+      final parsedQty = double.tryParse(qtyMatch.group(1)!);
+      if (parsedQty != null && parsedQty > 0) {
+        _pieceGrams = g / parsedQty;
+      }
+    } else if (item.portionLabel != null && item.portionLabel!.trim().isNotEmpty) {
+      _pieceGrams = g;
+      _basePortionLabel = item.portionLabel!.trim();
+    }
+
+    _nameC = TextEditingController(text: item.name);
+    _gramsC = TextEditingController(text: _fmtNum(g));
+    _qtyC = TextEditingController(text: _fmtNum(g / _pieceGrams));
+    _kcalC = TextEditingController(
+      text: item.kcal != null ? (item.kcal! * factor).round().toString() : '',
+    );
+    _carbsC = TextEditingController(
+      text: item.carbs != null ? (item.carbs! * factor).toStringAsFixed(1) : '',
+    );
+    _proteinC = TextEditingController(
+      text: item.protein != null
+          ? (item.protein! * factor).toStringAsFixed(1)
+          : '',
+    );
+    _fatC = TextEditingController(
+      text: item.fat != null ? (item.fat! * factor).toStringAsFixed(1) : '',
+    );
+    _noteC = TextEditingController();
+
+    _loadLinkedFoodMeta();
+  }
+
+  Future<void> _loadLinkedFoodMeta() async {
+    final foodId = widget.item.foodId;
+    if (foodId == null) return;
+    final food = await (widget.repo.db.select(widget.repo.db.foods)
+          ..where((t) => t.id.equals(foodId)))
+        .getSingleOrNull();
+    final portions = await widget.repo.getPortions(foodId);
+    if (!mounted) return;
+    setState(() {
+      if (food?.benefitNote != null) {
+        _noteC.text = food!.benefitNote!;
+      }
+      if (portions.isNotEmpty && portions.first.grams > 0) {
+        _pieceGrams = portions.first.grams;
+        _basePortionLabel = portions.first.label;
+        final currentG = _opt(_gramsC) ?? widget.item.grams ?? 100.0;
+        _syncing = true;
+        _qtyC.text = _fmtNum(currentG / _pieceGrams);
+        _syncing = false;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _nameC.dispose();
+    _gramsC.dispose();
+    _qtyC.dispose();
+    _kcalC.dispose();
+    _carbsC.dispose();
+    _proteinC.dispose();
+    _fatC.dispose();
+    _noteC.dispose();
+    super.dispose();
+  }
+
+  String _fmtNum(double v) =>
+      (v - v.round()).abs() < 0.05 ? '${v.round()}' : v.toStringAsFixed(1);
+
+  double? _opt(TextEditingController c) {
+    final t = c.text.trim().replaceAll(',', '.');
+    return t.isEmpty ? null : double.tryParse(t);
+  }
+
+  void _onQtyChanged(String text) {
+    if (_syncing) return;
+    final q = double.tryParse(text.trim().replaceAll(',', '.'));
+    if (q == null || q <= 0) {
+      setState(() {});
+      return;
+    }
+    _syncing = true;
+    _gramsC.text = _fmtNum(q * _pieceGrams);
+    _syncing = false;
+    setState(() {});
+  }
+
+  void _onGramsChanged(String text) {
+    if (_syncing) return;
+    final g = double.tryParse(text.trim().replaceAll(',', '.'));
+    if (g == null || g <= 0) {
+      setState(() {});
+      return;
+    }
+    _syncing = true;
+    _qtyC.text = _fmtNum(g / _pieceGrams);
+    _syncing = false;
+    setState(() {});
+  }
+
+  Future<void> _save() async {
+    final name =
+        _nameC.text.trim().isEmpty ? widget.item.name : _nameC.text.trim();
+    final grams = _opt(_gramsC) ?? widget.item.grams ?? 100.0;
+    if (grams <= 0) return;
+
+    final pcs = grams / _pieceGrams;
+    String? portionLabel;
+    if ((pcs - 1.0).abs() < 0.05 && _basePortionLabel != null) {
+      portionLabel = _basePortionLabel;
+    } else if (_pieceGrams != 100.0 ||
+        (widget.item.portionLabel ?? '').isNotEmpty) {
+      portionLabel = '${_fmtNum(pcs)} pcs';
+    }
+
+    await widget.repo.updateEntryItemDetailed(
+      item: widget.item,
+      name: name,
+      newGrams: grams,
+      portionLabel: portionLabel,
+      kcalPer100g: _opt(_kcalC),
+      carbsPer100g: _opt(_carbsC),
+      proteinPer100g: _opt(_proteinC),
+      fatPer100g: _opt(_fatC),
+      benefitNote: _noteC.text.trim().isEmpty ? null : _noteC.text.trim(),
+      updateSavedFoodGlobally: _updateGlobally,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
+  }
+
+  Widget _field(
+    String label,
+    TextEditingController c, {
+    bool isText = false,
+    ValueChanged<String>? onChanged,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: RemahColors.onSurface10,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: TextField(
+        controller: c,
+        onChanged: onChanged ?? (_) => setState(() {}),
+        keyboardType: isText
+            ? TextInputType.text
+            : const TextInputType.numberWithOptions(decimal: true),
+        style: RemahTypography.bodyStrong,
+        cursorColor: RemahColors.accent,
+        decoration: InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          labelText: label,
+          labelStyle: RemahTypography.caption,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final grams = _opt(_gramsC) ?? 0;
+    final f = grams / 100.0;
+    final kcal100 = _opt(_kcalC);
+    final carbs100 = _opt(_carbsC);
+    final protein100 = _opt(_proteinC);
+    final fat100 = _opt(_fatC);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        20,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Edit ${_nameC.text.trim().isEmpty ? widget.item.name : _nameC.text.trim()}',
+              style: RemahTypography.title.copyWith(
+                color: RemahColors.onSurface,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${_basePortionLabel ?? '1 piece'} = ${_fmtNum(_pieceGrams)} g',
+              style: RemahTypography.caption,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _field(
+                    'Quantity (pcs)',
+                    _qtyC,
+                    onChanged: _onQtyChanged,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _field(
+                    'Grams eaten (g)',
+                    _gramsC,
+                    onChanged: _onGramsChanged,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                RemahNutrientChip(
+                  label: kcal100 != null
+                      ? '${(kcal100 * f).round()} kcal'
+                      : '- kcal',
+                  highlighted: true,
+                ),
+                RemahNutrientChip(
+                  label: carbs100 != null
+                      ? 'C ${(carbs100 * f).toStringAsFixed(1)}g'
+                      : 'C -',
+                ),
+                RemahNutrientChip(
+                  label: protein100 != null
+                      ? 'P ${(protein100 * f).toStringAsFixed(1)}g'
+                      : 'P -',
+                ),
+                RemahNutrientChip(
+                  label: fat100 != null
+                      ? 'F ${(fat100 * f).toStringAsFixed(1)}g'
+                      : 'F -',
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: () => setState(() => _showAdvanced = !_showAdvanced),
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _showAdvanced
+                          ? Icons.expand_less_rounded
+                          : Icons.tune_rounded,
+                      size: 16,
+                      color: RemahColors.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _showAdvanced
+                          ? 'Hide advanced options'
+                          : 'Advanced options (name & macros / 100g)',
+                      style: RemahTypography.caption.copyWith(
+                        color: RemahColors.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_showAdvanced) ...[
+              const SizedBox(height: 8),
+              _field('Food name', _nameC, isText: true),
+              const SizedBox(height: 8),
+              _field('kcal / 100g', _kcalC),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: _field('Carbs / 100g', _carbsC)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _field('Protein / 100g', _proteinC)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _field('Fat / 100g', _fatC)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _field('Benefit note', _noteC, isText: true),
+              if (widget.item.foodId != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Checkbox(
+                      value: _updateGlobally,
+                      activeColor: RemahColors.accent,
+                      checkColor: RemahColors.text,
+                      onChanged: (v) =>
+                          setState(() => _updateGlobally = v ?? false),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () =>
+                            setState(() => _updateGlobally = !_updateGlobally),
+                        child: Text(
+                          'Also update saved food library (for future logs)',
+                          style: RemahTypography.caption.copyWith(
+                            color: RemahColors.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+            const SizedBox(height: 16),
+            RemahPrimaryButton(
+              label: 'Save changes',
+              onPressed: _save,
             ),
           ],
         ),
