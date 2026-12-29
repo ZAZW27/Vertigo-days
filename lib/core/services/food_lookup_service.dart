@@ -622,9 +622,13 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
     }
 
     final outer = jsonDecode(response.body);
-    final text = outer is Map && outer['content'] is List
-        ? (outer['content'] as List).first['text']?.toString()
-        : null;
+    String? text;
+    if (outer is Map &&
+        outer['content'] is List &&
+        (outer['content'] as List).isNotEmpty) {
+      final first = (outer['content'] as List).first;
+      if (first is Map) text = first['text']?.toString();
+    }
     if (text == null || text.trim().isEmpty) {
       throw const FoodLookupException(
         LookupFailureKind.invalidResponse,
@@ -686,9 +690,15 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
     }
 
     final outer = jsonDecode(response.body);
-    final text = outer is Map && outer['choices'] is List
-        ? (outer['choices'] as List).first['message']?['content']?.toString()
-        : null;
+    String? text;
+    if (outer is Map &&
+        outer['choices'] is List &&
+        (outer['choices'] as List).isNotEmpty) {
+      final first = (outer['choices'] as List).first;
+      if (first is Map && first['message'] is Map) {
+        text = first['message']['content']?.toString();
+      }
+    }
     if (text == null || text.trim().isEmpty) {
       throw FoodLookupException(
         LookupFailureKind.invalidResponse,
