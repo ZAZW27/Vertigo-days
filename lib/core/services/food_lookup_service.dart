@@ -495,8 +495,8 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
   "vitamins": {"Vitamin C": "10 mg"} or null,
   "minerals": {"Iron": "1.5 mg"} or null,
   "benefit_note": "1 short plain sentence of health benefit",
-  "default_portion_label": "e.g. 1 piring or 1 potong",
-  "default_portion_grams": number or null,
+  "default_portion_label": "ALWAYS 1 single piece/unit if countable (e.g. 1 keping, 1 biji, 1 potong, 1 butir, 1 bungkus) or 1 piring/1 gelas",
+  "default_portion_grams": grams for that 1 single unit (number or null),
   "did_you_mean": ["Corrected Name 1", "Corrected Name 2"] or null (ONLY if the user input looks like a typo or ambiguous brand spelling; otherwise null)
 }
 ''';
