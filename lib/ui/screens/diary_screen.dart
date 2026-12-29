@@ -738,6 +738,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 SliverPersistentHeader(
                   pinned: true,
                   delegate: _DiaryDateHeaderDelegate(
+                    lang: AppLanguageController.instance.value,
                     selectedDate: _selectedDate,
                     onSelectDate: _selectDate,
                     onOpenCalendar: _pickDate,
@@ -1697,6 +1698,7 @@ class _EditGramsDialogState extends State<_EditGramsDialog> {
 
 class _DiaryDateHeaderDelegate extends SliverPersistentHeaderDelegate {
   const _DiaryDateHeaderDelegate({
+    required this.lang,
     required this.selectedDate,
     required this.onSelectDate,
     required this.onOpenCalendar,
@@ -1707,6 +1709,7 @@ class _DiaryDateHeaderDelegate extends SliverPersistentHeaderDelegate {
     this.tertiaryAction,
   });
 
+  final AppLang lang;
   final DateTime selectedDate;
   final ValueChanged<DateTime> onSelectDate;
   final VoidCallback onOpenCalendar;
@@ -1745,7 +1748,8 @@ class _DiaryDateHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant _DiaryDateHeaderDelegate oldDelegate) {
-    return oldDelegate.selectedDate != selectedDate ||
+    return oldDelegate.lang != lang ||
+        oldDelegate.selectedDate != selectedDate ||
         oldDelegate.daySummaries != daySummaries ||
         oldDelegate.overGoalDates != overGoalDates;
   }
