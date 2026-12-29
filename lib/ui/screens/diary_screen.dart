@@ -351,13 +351,12 @@ class _DiaryScreenState extends State<DiaryScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 10),
         Expanded(
           child: RemahFadeSlideSwitcher(
             direction: _dateDirection,
             child: ListView(
               key: ValueKey(_dateKey),
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               children: [
                 _buildCaloriesCard(totals, kcalGoal),
                 const SizedBox(height: 8),

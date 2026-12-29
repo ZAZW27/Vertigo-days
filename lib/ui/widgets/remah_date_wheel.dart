@@ -188,9 +188,9 @@ class _RemahDateWheelState extends State<RemahDateWheel>
       activeOffset + 2,
     ];
 
-    const double wheelHeight = 168;
+    const double wheelHeight = 154;
     const double centerX = 24;
-    const double centerY = 40;
+    const double centerY = 32;
     const double radius = 114;
 
     return ClipRect(
@@ -456,26 +456,33 @@ class _CircularDayChip extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                weekday,
-                style: RemahTypography.caption.copyWith(
-                  fontSize: (10.0 * scaleFactor).clamp(6.5, 10.0),
-                  height: 1.1,
-                  color: weekdayColor,
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4 * scaleFactor),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    weekday,
+                    maxLines: 1,
+                    style: RemahTypography.caption.copyWith(
+                      fontSize: (9.5 * scaleFactor).clamp(6.0, 9.5),
+                      height: 1.1,
+                      color: weekdayColor,
+                    ),
+                  ),
                 ),
-              ),
-              Text(
-                day,
-                style: RemahTypography.number.copyWith(
-                  fontSize: (15.5 * scaleFactor).clamp(9.5, 15.5),
-                  height: 1.15,
-                  color: dayColor,
+                Text(
+                  day,
+                  style: RemahTypography.number.copyWith(
+                    fontSize: (15.5 * scaleFactor).clamp(9.5, 15.5),
+                    height: 1.15,
+                    color: dayColor,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           if (overGoal)
             Positioned(
