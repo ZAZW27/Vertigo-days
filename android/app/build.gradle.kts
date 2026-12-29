@@ -27,13 +27,27 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resourceConfigurations += listOf("en", "in", "id")
+    }
+
+    packaging {
+        jniLibs {
+            // Compress native .so libraries (libflutter, libapp, libsqlite3) inside the APK
+            // to keep download size well under 10 MB.
+            useLegacyPackaging = true
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Signed with debug keys for personal sideloading.
             signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 }
