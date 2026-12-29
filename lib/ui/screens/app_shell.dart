@@ -35,7 +35,7 @@ class _AppShellState extends State<AppShell> {
       RemahTab.diary => DiaryScreen(db: widget.db),
       RemahTab.foods => FoodsScreen(db: widget.db),
       RemahTab.weight => WeightScreen(db: widget.db),
-      RemahTab.plan => const PlanScreen(),
+      RemahTab.plan => PlanScreen(db: widget.db),
       RemahTab.settings => SettingsScreen(db: widget.db),
     };
   }

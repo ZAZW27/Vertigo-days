@@ -442,9 +442,47 @@ class VertigoRepository {
       if (item.foodId != null) {
         await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
             .write(FoodsCompanion(lastUsedAt: Value(now)));
+        await _maybeAutoFavorite(item.foodId!, defaultGrams: item.grams ?? 100);
       }
     }
     return entryId;
+  }
+
+  /// Automatically promotes a frequently eaten food into Favorites once it has
+  /// been logged 3 times (if not already favorited).
+  Future<void> _maybeAutoFavorite(
+    int foodId, {
+    required double defaultGrams,
+  }) async {
+    final rows = await db.customSelect(
+      '''
+      SELECT COUNT(*) AS cnt
+      FROM entry_items ei
+      INNER JOIN entries e ON e.id = ei.entry_id
+      WHERE ei.food_id = ? AND e.status != 'planned' AND ei.item_status = 'ready'
+      ''',
+      variables: [Variable.withInt(foodId)],
+    ).get();
+    final count = rows.isNotEmpty ? rows.first.read<int>('cnt') : 0;
+    if (count != 3) return;
+
+    final existing = await (db.select(db.favorites)
+          ..where((t) => t.foodId.equals(foodId)))
+        .getSingleOrNull();
+    if (existing != null) return;
+
+    final food = await (db.select(db.foods)..where((t) => t.id.equals(foodId)))
+        .getSingleOrNull();
+    if (food == null) return;
+
+    await db.into(db.favorites).insert(
+          FavoritesCompanion.insert(
+            kind: const Value('food'),
+            title: food.name,
+            foodId: Value(food.id),
+            defaultGrams: Value(defaultGrams > 0 ? defaultGrams : 100),
+          ),
+        );
   }
 
   Future<void> updateEntryItemGrams(EntryItem item, double newGrams) async {
@@ -525,7 +563,8 @@ class VertigoRepository {
 
   Future<List<DiaryEntryWithItems>> getEntriesForDate(String entryDate) async {
     final entryRows = await (db.select(db.entries)
-          ..where((t) => t.entryDate.equals(entryDate))
+          ..where((t) =>
+              t.entryDate.equals(entryDate) & t.status.isNotValue('planned'))
           ..orderBy([(t) => OrderingTerm.desc(t.loggedAt)]))
         .get();
     final results = <DiaryEntryWithItems>[];
@@ -584,7 +623,7 @@ class VertigoRepository {
              COUNT(ei.id) AS item_count
       FROM entries e
       LEFT JOIN entry_items ei ON ei.entry_id = e.id
-      WHERE e.entry_type = 'food'
+      WHERE e.entry_type = 'food' AND e.status != 'planned'
       GROUP BY e.entry_date
     ''').get();
 
@@ -607,7 +646,7 @@ class VertigoRepository {
              COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.kcal ELSE 0 END), 0) AS total_kcal
       FROM entries e
       INNER JOIN entry_items ei ON ei.entry_id = e.id
-      WHERE e.entry_type = 'food'
+      WHERE e.entry_type = 'food' AND e.status != 'planned'
       GROUP BY e.entry_date
       HAVING total_kcal > ?
     ''', variables: [Variable.withInt(calorieGoal)]).get();
@@ -732,7 +771,7 @@ class VertigoRepository {
              COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.fat ELSE 0 END), 0) AS fat
       FROM entries e
       LEFT JOIN entry_items ei ON ei.entry_id = e.id
-      WHERE e.entry_type = 'food' AND e.entry_date >= ? AND e.entry_date <= ?
+      WHERE e.entry_type = 'food' AND e.status != 'planned' AND e.entry_date >= ? AND e.entry_date <= ?
       GROUP BY e.entry_date
       ORDER BY e.entry_date ASC
     ''', variables: [
@@ -751,5 +790,119 @@ class VertigoRepository {
           ),
         )
         .toList();
+  }
+
+  // --- Meal Planning (Phase 7) ---
+
+  Future<List<Food>> getAllFoods() {
+    return (db.select(db.foods)..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .get();
+  }
+
+  /// Returns log counts per foodId for ranking frequently eaten foods in Plan.
+  Future<Map<int, int>> getFoodLogCounts() async {
+    final rows = await db.customSelect('''
+      SELECT ei.food_id AS fid, COUNT(*) AS cnt
+      FROM entry_items ei
+      INNER JOIN entries e ON e.id = ei.entry_id
+      WHERE ei.food_id IS NOT NULL AND e.status != 'planned' AND ei.item_status = 'ready'
+      GROUP BY ei.food_id
+    ''').get();
+    return {
+      for (final r in rows) r.read<int>('fid'): r.read<int>('cnt'),
+    };
+  }
+
+  /// Adds planned items under a slot ('Morning' | 'Noon' | 'Night') for [entryDate].
+  Future<int> addPlannedMealItems({
+    required String entryDate,
+    required String slot,
+    required List<PendingFoodDraft> items,
+  }) async {
+    final slotTag = 'Plan · $slot';
+    final existing = await (db.select(db.entries)
+          ..where((t) =>
+              t.entryDate.equals(entryDate) &
+              t.status.equals('planned') &
+              t.rawText.equals(slotTag)))
+        .getSingleOrNull();
+
+    final entryId = existing?.id ??
+        await db.into(db.entries).insert(
+              EntriesCompanion.insert(
+                entryDate: entryDate,
+                rawText: slotTag,
+                entryType: const Value('food'),
+                status: const Value('planned'),
+              ),
+            );
+
+    for (final item in items) {
+      await db.into(db.entryItems).insert(
+            EntryItemsCompanion.insert(
+              entryId: entryId,
+              foodId: Value(item.foodId),
+              name: item.name,
+              portionLabel: Value(item.portionLabel),
+              grams: Value(item.grams),
+              kcal: Value(item.kcal),
+              protein: Value(item.protein),
+              carbs: Value(item.carbs),
+              fat: Value(item.fat),
+              fiber: Value(item.fiber),
+              sugar: Value(item.sugar),
+              sodiumMg: Value(item.sodiumMg),
+              source: Value(item.source),
+              isAiEstimate: Value(item.isAiEstimate),
+              itemStatus: const Value('planned'),
+            ),
+          );
+    }
+    return entryId;
+  }
+
+  Future<List<DiaryEntryWithItems>> getPlannedEntriesForDate(
+    String entryDate,
+  ) async {
+    final entryRows = await (db.select(db.entries)
+          ..where((t) =>
+              t.entryDate.equals(entryDate) & t.status.equals('planned')))
+        .get();
+    final results = <DiaryEntryWithItems>[];
+    for (final entry in entryRows) {
+      final items = await (db.select(db.entryItems)
+            ..where((t) => t.entryId.equals(entry.id)))
+          .get();
+      if (items.isNotEmpty) {
+        results.add(DiaryEntryWithItems(entry: entry, items: items));
+      }
+    }
+    return results;
+  }
+
+  Future<void> deletePlannedItem(int itemId) async {
+    await (db.delete(db.entryItems)..where((t) => t.id.equals(itemId))).go();
+  }
+
+  Future<void> clearPlannedSlot(String entryDate, String slot) async {
+    final slotTag = 'Plan · $slot';
+    await (db.delete(db.entries)
+          ..where((t) =>
+              t.entryDate.equals(entryDate) &
+              t.status.equals('planned') &
+              t.rawText.equals(slotTag)))
+        .go();
+  }
+
+  /// Promotes a planned meal entry straight into the real Diary for its date.
+  Future<void> logPlannedEntryToDiary(int entryId) async {
+    await (db.update(db.entries)..where((t) => t.id.equals(entryId))).write(
+      EntriesCompanion(
+        status: const Value('ready'),
+        loggedAt: Value(DateTime.now()),
+      ),
+    );
+    await (db.update(db.entryItems)..where((t) => t.entryId.equals(entryId)))
+        .write(const EntryItemsCompanion(itemStatus: Value('ready')));
   }
 }

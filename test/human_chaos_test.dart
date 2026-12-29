@@ -9,6 +9,7 @@ import 'package:remah/core/services/body_metrics.dart';
 import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
+import 'package:remah/core/services/meal_plan_engine.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
@@ -358,6 +359,65 @@ void main() {
       expect(entries!.length, 2); // 1 food + 1 workout
 
       await tester.runAsync(db.close);
+    });
+
+    test('Auto-Favorites promotes foods logged 3 times & MealPlanEngine splits Recommended/Others',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await seedStarterFoodsIfEmpty(db);
+      final repo = VertigoRepository(db);
+
+      final tempe = (await repo.searchFoods('tempe')).first;
+      expect(await repo.getFavorites(), isEmpty);
+
+      // Log tempe 3 times -> automatically promoted to Favorites!
+      for (var i = 0; i < 3; i++) {
+        await repo.createFoodEntry(
+          entryDate: '2026-12-2${6 + i}',
+          rawText: '100g tempe',
+          items: [PendingFoodDraft.fromFood(tempe, grams: 100)],
+        );
+      }
+      final favs = await repo.getFavorites();
+      expect(favs.any((f) => f.foodId == tempe.id), isTrue);
+
+      // MealPlanEngine separates Recommended vs Others while retaining ALL foods
+      final allFoods = await repo.getAllFoods();
+      final favIds = favs.map((f) => f.foodId).whereType<int>().toSet();
+      final counts = await repo.getFoodLogCounts();
+      final morning = MealPlanEngine.splitBySlot(
+        allFoods: allFoods,
+        slot: MealSlot.morning,
+        favoriteFoodIds: favIds,
+        logCounts: counts,
+      );
+      expect(morning.recommended.isNotEmpty, isTrue);
+      expect(
+        morning.recommended.length + morning.others.length,
+        allFoods.length,
+      );
+
+      // Planned meals stay excluded from real Diary until promoted with logPlannedEntryToDiary
+      final autoItems = MealPlanEngine.autoGenerateSlotOffline(
+        slot: MealSlot.noon,
+        allFoods: allFoods,
+        favoriteFoodIds: favIds,
+        logCounts: counts,
+        dailyCalorieGoal: 2000,
+      );
+      expect(autoItems.isNotEmpty, isTrue);
+      final planId = await repo.addPlannedMealItems(
+        entryDate: '2026-12-30',
+        slot: 'Noon',
+        items: autoItems,
+      );
+      expect(await repo.getEntriesForDate('2026-12-30'), isEmpty);
+      expect((await repo.getPlannedEntriesForDate('2026-12-30')).length, 1);
+
+      await repo.logPlannedEntryToDiary(planId);
+      expect((await repo.getEntriesForDate('2026-12-30')).length, 1);
+      expect(await repo.getPlannedEntriesForDate('2026-12-30'), isEmpty);
     });
   });
 }
