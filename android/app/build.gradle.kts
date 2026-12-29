@@ -33,9 +33,9 @@ android {
 
     packaging {
         jniLibs {
-            // Compress native .so libraries (libflutter, libapp, libsqlite3) inside the APK
-            // to keep download size well under 10 MB.
-            useLegacyPackaging = true
+            // Keep native .so libraries uncompressed so Android mmaps them directly
+            // without duplicating ~20 MB onto internal storage after installation.
+            useLegacyPackaging = false
         }
     }
 

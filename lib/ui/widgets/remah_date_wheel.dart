@@ -29,8 +29,8 @@ class RemahDateWheel extends StatefulWidget {
     this.daySummaries = const {},
   });
 
-  static const double expandedHeight = 154.0;
-  static const double collapsedHeight = 100.0;
+  static const double expandedHeight = 166.0;
+  static const double collapsedHeight = 96.0;
 
   final DateTime selectedDate;
   final ValueChanged<DateTime> onSelectDate;

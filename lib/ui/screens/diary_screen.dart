@@ -84,8 +84,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
         try {
           await _scrollController.animateTo(
             target,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutQuart,
           );
         } finally {
           _snappingHeader = false;
