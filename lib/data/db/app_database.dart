@@ -157,7 +157,7 @@ class UserSettings extends Table {
   BoolColumn get saveFoodsLocally =>
       boolean().withDefault(const Constant(true))();
   TextColumn get geminiModel =>
-      text().withDefault(const Constant('gemini-2.5-flash'))();
+      text().withDefault(const Constant('gemini-3.5-flash-lite'))();
   BoolColumn get onboardingCompleted =>
       boolean().withDefault(const Constant(false))();
 

@@ -69,12 +69,14 @@ class FoodLookupService {
 
   final http.Client _client;
 
+  static const String defaultModel = 'gemini-3.5-flash-lite';
+
   static const List<String> _fallbackModels = [
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-2.0-flash',
-    'gemini-3-flash-preview',
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest',
     'gemini-3.5-flash',
+    'gemini-3.8-flash',
   ];
 
   Future<RemoteFoodResult> lookupOnline({
@@ -215,7 +217,7 @@ class FoodLookupService {
     required String model,
     bool vertexExpress = false,
   }) {
-    final safeModel = model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
+    final safeModel = model.trim().isEmpty ? defaultModel : model.trim();
     if (vertexExpress) {
       return Uri.https(
         'aiplatform.googleapis.com',
@@ -255,9 +257,21 @@ class FoodLookupService {
             ? rawName.substring('models/'.length)
             : rawName;
         if (id.isEmpty) continue;
-        if (id.toLowerCase().contains('flash')) {
+        final lower = id.toLowerCase();
+        // Skip TTS, image-only, transcribe, and specialized non-JSON models
+        if (lower.contains('tts') ||
+            lower.contains('image') ||
+            lower.contains('transcribe') ||
+            lower.contains('robotics') ||
+            lower.contains('computer-use') ||
+            lower.contains('lyria')) {
+          continue;
+        }
+        if (lower.contains('flash-lite')) {
+          flashModels.insert(0, id);
+        } else if (lower.contains('flash')) {
           flashModels.add(id);
-        } else if (id.toLowerCase().contains('gemini')) {
+        } else if (lower.contains('gemini')) {
           otherModels.add(id);
         }
       }
@@ -273,8 +287,10 @@ class FoodLookupService {
     required String model,
   }) async {
     final trimmedKey = apiKey.trim();
-    final primaryModel =
-        model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
+    final rawModel = model.trim();
+    final primaryModel = (rawModel.isEmpty || rawModel == 'gemini-2.5-flash')
+        ? defaultModel
+        : rawModel;
 
     final prompt = '''
 Estimate nutrition per 100g for the food: "$query" (Indonesian or international dish).
@@ -439,8 +455,15 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
         .trim()
         .replaceAll(RegExp(r'^```json\s*'), '')
         .replaceAll(RegExp(r'\s*```$'), '');
-    final data = jsonDecode(cleaned);
-    if (data is! Map<String, dynamic>) {
+    final decoded = jsonDecode(cleaned);
+    final Map<String, dynamic> data;
+    if (decoded is Map<String, dynamic>) {
+      data = decoded;
+    } else if (decoded is List &&
+        decoded.isNotEmpty &&
+        decoded.first is Map<String, dynamic>) {
+      data = decoded.first as Map<String, dynamic>;
+    } else {
       throw const FoodLookupException(
         LookupFailureKind.invalidResponse,
         'Gemini did not return a JSON object.',
