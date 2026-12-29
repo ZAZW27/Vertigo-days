@@ -241,6 +241,26 @@ void main() {
     expect(strength.first.reps, 12);
     expect(strength.first.sets, 3);
     expect(strength.first.estimatedKcal, greaterThan(0));
+
+    // Distance cardio + shared sets×reps across comma-separated sibling exercises
+    expect(ExerciseParser.looksLikeExercise('ran 5km'), isTrue);
+    final mixed = ExerciseParser.parse(
+      'ran 5km in the afternoon, another 20×10 push ups, pull ups, laterals',
+      bodyWeightKg: 95,
+    );
+    expect(mixed.length, 4);
+    expect(mixed[0].exerciseName, 'Running (5 km)');
+    expect(mixed[0].category, 'cardio');
+    expect(mixed[0].durationMinutes, 30);
+    expect(mixed[1].exerciseName, 'Push ups');
+    expect(mixed[1].reps, 20);
+    expect(mixed[1].sets, 10);
+    expect(mixed[2].exerciseName, 'Pull ups');
+    expect(mixed[2].reps, 20);
+    expect(mixed[2].sets, 10);
+    expect(mixed[3].exerciseName, 'Laterals');
+    expect(mixed[3].reps, 20);
+    expect(mixed[3].sets, 10);
   });
 
   test('Weight CRUD and Water add/undo persist in SQLite', () async {

@@ -36,7 +36,13 @@ abstract final class ExerciseParser {
     caseSensitive: false,
   );
 
-  // Matches strength notation like "12x3" or "3x12" or "3 sets of 12"
+  // Matches distance cardio like "5km", "5 km", "2.5 miles", "1500m"
+  static final RegExp _distanceRegex = RegExp(
+    r'(\d+(?:[.,]\d+)?)\s*(km|kilometer|kilometers|kilometre|kilometres|mi|mile|miles|m|meter|meters)\b',
+    caseSensitive: false,
+  );
+
+  // Matches strength notation like "12x3" or "3x12"
   static final RegExp _setsRepsRegex = RegExp(
     r'(\d+)\s*[x×]\s*(\d+)',
     caseSensitive: false,
@@ -51,21 +57,27 @@ abstract final class ExerciseParser {
   static const Map<String, double> metTable = {
     'running': 9.8,
     'run': 9.8,
+    'ran': 9.8,
     'lari': 9.8,
     'jogging': 7.0,
+    'jogged': 7.0,
     'jog': 7.0,
     'walking': 3.5,
+    'walked': 3.5,
     'walk': 3.5,
-    'jalan': 3.5,
     'jalan kaki': 3.5,
+    'jalan': 3.5,
     'cycling': 7.5,
+    'cycled': 7.5,
+    'biked': 7.5,
     'bike': 7.5,
-    'sepeda': 7.5,
     'bersepeda': 7.5,
+    'sepeda': 7.5,
     'swimming': 8.0,
+    'swam': 8.0,
     'swim': 8.0,
-    'renang': 8.0,
     'berenang': 8.0,
+    'renang': 8.0,
     'stretching': 2.3,
     'stretch': 2.3,
     'peregangan': 2.3,
@@ -80,18 +92,43 @@ abstract final class ExerciseParser {
     'soccer': 8.0,
     'basketball': 6.5,
     'basket': 6.5,
+    'push ups': 5.0,
     'push up': 5.0,
+    'pushups': 5.0,
     'pushup': 5.0,
+    'pull ups': 6.0,
     'pull up': 6.0,
+    'pullups': 6.0,
     'pullup': 6.0,
+    'chin ups': 6.0,
+    'chin up': 6.0,
+    'chinups': 6.0,
+    'lateral raises': 4.5,
+    'lateral raise': 4.5,
+    'laterals': 4.5,
+    'shoulder press': 5.0,
+    'overhead press': 5.0,
+    'dips': 5.5,
+    'lunges': 5.0,
+    'sit ups': 4.5,
+    'sit up': 4.5,
+    'situps': 4.5,
+    'crunches': 4.0,
     'plank': 3.8,
+    'squats': 5.0,
     'squat': 5.0,
     'deadlift': 6.0,
+    'deadlifts': 6.0,
     'bench press': 5.0,
-    'curl': 4.5,
-    'curls': 4.5,
+    'rows': 5.0,
+    'row': 5.0,
+    'bicep curls': 4.5,
     'bicep curl': 4.5,
+    'tricep': 4.5,
+    'curls': 4.5,
+    'curl': 4.5,
     'dumbbell': 5.0,
+    'barbell': 5.5,
     'weightlifting': 5.0,
     'gym': 5.0,
     'workout': 5.0,
@@ -103,7 +140,7 @@ abstract final class ExerciseParser {
   static bool looksLikeExercise(String input) {
     final lower = input.toLowerCase();
     if (_setsRepsRegex.hasMatch(lower)) return true;
-    if (_durationRegex.hasMatch(lower)) {
+    if (_durationRegex.hasMatch(lower) || _distanceRegex.hasMatch(lower)) {
       for (final key in metTable.keys) {
         if (lower.contains(key)) return true;
       }
@@ -124,15 +161,59 @@ abstract final class ExerciseParser {
         .where((s) => s.isNotEmpty)
         .toList();
 
-    final results = <ParsedExerciseItem>[];
-    for (final seg in segments) {
-      final item = _parseSegment(seg, safeWeight);
-      if (item != null) results.add(item);
+    final parsedSlots = List<ParsedExerciseItem?>.filled(segments.length, null);
+    ParsedExerciseItem? lastStrength;
+
+    // Pass 1: parse explicit strength, duration, or distance segments,
+    // carrying forward sets/reps to trailing sibling exercises (e.g. "20x10 push ups, pull ups, laterals").
+    for (var i = 0; i < segments.length; i++) {
+      final item = _parseSegment(
+        segments[i],
+        safeWeight,
+        inheritedStrength: lastStrength,
+      );
+      parsedSlots[i] = item;
+      if (item != null && item.category == 'strength') {
+        lastStrength = item;
+      }
     }
-    return results;
+
+    // Pass 2: if an unparsed segment preceded a strength segment (e.g. "push ups, pull ups 12x4"),
+    // allow it to inherit from the next strength segment if it matches a known exercise.
+    for (var i = segments.length - 1; i >= 0; i--) {
+      if (parsedSlots[i] != null) continue;
+      ParsedExerciseItem? nextStrength;
+      for (var j = i + 1; j < segments.length; j++) {
+        if (parsedSlots[j]?.category == 'strength') {
+          nextStrength = parsedSlots[j];
+          break;
+        }
+      }
+      if (nextStrength != null && _looksLikeKnownExerciseName(segments[i])) {
+        parsedSlots[i] = _parseSegment(
+          segments[i],
+          safeWeight,
+          inheritedStrength: nextStrength,
+        );
+      }
+    }
+
+    return parsedSlots.whereType<ParsedExerciseItem>().toList();
   }
 
-  static ParsedExerciseItem? _parseSegment(String segment, double bodyKg) {
+  static bool _looksLikeKnownExerciseName(String text) {
+    final lower = text.toLowerCase();
+    for (final key in metTable.keys) {
+      if (lower.contains(key)) return true;
+    }
+    return false;
+  }
+
+  static ParsedExerciseItem? _parseSegment(
+    String segment,
+    double bodyKg, {
+    ParsedExerciseItem? inheritedStrength,
+  }) {
     var working = segment;
     final srMatch = _setsRepsRegex.firstMatch(working);
 
@@ -159,7 +240,7 @@ abstract final class ExerciseParser {
       final met = _lookupMet(name, fallback: 5.0);
       // Estimate duration: ~3s per rep + 60s rest per set
       final estMinutes = ((sets * reps * 3.0) + (sets * 60.0)) / 60.0;
-      final kcal = met * bodyKg * (estMinutes / 60.0);
+      final kcal = (met * bodyKg * (estMinutes / 60.0)).roundToDouble();
 
       return ParsedExerciseItem(
         exerciseName: name,
@@ -183,7 +264,7 @@ abstract final class ExerciseParser {
       working = working.replaceRange(dMatch.start, dMatch.end, ' ');
       final name = _cleanName(working, fallback: 'Exercise');
       final met = _lookupMet(name, fallback: 4.5);
-      final kcal = met * bodyKg * (minutes / 60.0);
+      final kcal = (met * bodyKg * (minutes / 60.0)).roundToDouble();
 
       return ParsedExerciseItem(
         exerciseName: name,
@@ -192,6 +273,94 @@ abstract final class ExerciseParser {
         metValue: met,
         estimatedKcal: kcal,
       );
+    }
+
+    // Distance-based cardio (e.g. "ran 5km in the afternoon", "walked 3 miles", "swam 1000m")
+    final distMatch = _distanceRegex.firstMatch(working);
+    if (distMatch != null) {
+      final rawDist =
+          double.tryParse(distMatch.group(1)!.replaceAll(',', '.')) ?? 0;
+      final unit = distMatch.group(2)!.toLowerCase();
+      if (rawDist > 0) {
+        final double km = switch (unit) {
+          'm' || 'meter' || 'meters' => rawDist / 1000.0,
+          'mi' || 'mile' || 'miles' => rawDist * 1.60934,
+          _ => rawDist,
+        };
+        working = working.replaceRange(distMatch.start, distMatch.end, ' ');
+        final rawName = _cleanName(working, fallback: 'Running');
+        final lowerName = rawName.toLowerCase();
+        final double minPerKm;
+        final String displayActivity;
+        if (lowerName.contains('walk') || lowerName.contains('jalan')) {
+          minPerKm = 12.0; // ~5 km/h
+          displayActivity = 'Walking';
+        } else if (lowerName.contains('cycl') ||
+            lowerName.contains('bike') ||
+            lowerName.contains('sepeda')) {
+          minPerKm = 3.0; // ~20 km/h
+          displayActivity = 'Cycling';
+        } else if (lowerName.contains('swim') ||
+            lowerName.contains('swam') ||
+            lowerName.contains('renang')) {
+          minPerKm = 25.0; // ~2.4 km/h
+          displayActivity = 'Swimming';
+        } else if (lowerName.contains('jog')) {
+          minPerKm = 7.5; // ~8 km/h
+          displayActivity = 'Jogging';
+        } else {
+          minPerKm = 6.0; // ~10 km/h running
+          displayActivity = 'Running';
+        }
+        final minutes = km * minPerKm;
+        final met = _lookupMet(displayActivity, fallback: 9.8);
+        final kcal = (met * bodyKg * (minutes / 60.0)).roundToDouble();
+        final distLabel =
+            km == km.roundToDouble() ? '${km.round()} km' : '${km.toStringAsFixed(1)} km';
+
+        return ParsedExerciseItem(
+          exerciseName: '$displayActivity ($distLabel)',
+          category: 'cardio',
+          durationMinutes: minutes,
+          metValue: met,
+          estimatedKcal: kcal,
+        );
+      }
+    }
+
+    // Sibling strength exercise inheriting sets×reps from a previous segment
+    // (e.g. "20x10 push ups, pull ups, laterals")
+    if (inheritedStrength != null &&
+        inheritedStrength.sets != null &&
+        inheritedStrength.reps != null) {
+      double? loadKg;
+      final wMatch = _weightRegex.firstMatch(working);
+      if (wMatch != null) {
+        final raw = double.tryParse(wMatch.group(1)!.replaceAll(',', '.'));
+        final unit = wMatch.group(2)!.toLowerCase();
+        if (raw != null) {
+          loadKg = (unit == 'lb' || unit == 'lbs') ? raw / 2.20462 : raw;
+        }
+        working = working.replaceRange(wMatch.start, wMatch.end, ' ');
+      }
+      final name = _cleanName(working, fallback: '');
+      if (name.isNotEmpty) {
+        final sets = inheritedStrength.sets!;
+        final reps = inheritedStrength.reps!;
+        final met = _lookupMet(name, fallback: 5.0);
+        final estMinutes = ((sets * reps * 3.0) + (sets * 60.0)) / 60.0;
+        final kcal = (met * bodyKg * (estMinutes / 60.0)).roundToDouble();
+        return ParsedExerciseItem(
+          exerciseName: name,
+          category: 'strength',
+          durationMinutes: estMinutes,
+          metValue: met,
+          estimatedKcal: kcal,
+          weightKg: loadKg ?? inheritedStrength.weightKg,
+          sets: sets,
+          reps: reps,
+        );
+      }
     }
 
     return null;
@@ -207,7 +376,17 @@ abstract final class ExerciseParser {
 
   static String _cleanName(String raw, {required String fallback}) {
     final cleaned = raw
-        .replaceAll(RegExp(r'\b(of|for|with|dengan|selama)\b', caseSensitive: false), ' ')
+        .replaceAll(
+          RegExp(
+            r'\b(in\s+the\s+morning|in\s+the\s+afternoon|in\s+the\s+evening|at\s+night|'
+            r'this\s+morning|this\s+afternoon|this\s+evening|tonight|today|yesterday|'
+            r'tadi\s+pagi|tadi\s+siang|tadi\s+sore|tadi\s+malam|tadi|'
+            r'another|also|then|did|more|some|lagi|baru\s+aja|aku|saya|'
+            r'of|for|with|dengan|selama)\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (cleaned.isEmpty) return fallback;
