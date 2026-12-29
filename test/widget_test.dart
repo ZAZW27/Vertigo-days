@@ -261,6 +261,21 @@ void main() {
     expect(mixed[3].exerciseName, 'Laterals');
     expect(mixed[3].reps, 20);
     expect(mixed[3].sets, 10);
+
+    // Generic cardio + km distance never gets misrouted to food
+    expect(
+      ExerciseParser.looksLikeExercise(
+        'I did an ungodly amount of cardio for 50km today',
+      ),
+      isTrue,
+    );
+    final cardio50 = ExerciseParser.parse(
+      'I did an ungodly amount of cardio for 50km today',
+      bodyWeightKg: 95,
+    );
+    expect(cardio50.length, 1);
+    expect(cardio50.first.exerciseName, 'Cardio (50 km)');
+    expect(cardio50.first.estimatedKcal, greaterThan(1000));
   });
 
   test('Weight CRUD and Water add/undo persist in SQLite', () async {

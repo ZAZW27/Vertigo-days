@@ -133,6 +133,27 @@ abstract final class ExerciseParser {
     'gym': 5.0,
     'workout': 5.0,
     'latihan': 5.0,
+    'cardio': 7.0,
+    'kardio': 7.0,
+    'exercise': 5.0,
+    'olahraga': 5.0,
+    'treadmill': 8.0,
+    'elliptical': 5.5,
+    'rowing': 7.0,
+    'hiking': 6.0,
+    'hike': 6.0,
+    'sprint': 11.5,
+    'sprinting': 11.5,
+    'boxing': 7.8,
+    'muay thai': 8.0,
+    'pilates': 3.5,
+    'zumba': 6.5,
+    'aerobics': 6.5,
+    'calisthenics': 5.5,
+    'burpees': 8.0,
+    'jumping jacks': 8.0,
+    'stairs': 8.0,
+    'stairmaster': 8.0,
   };
 
   /// Returns true if the input clearly looks like an exercise/workout log
@@ -140,7 +161,20 @@ abstract final class ExerciseParser {
   static bool looksLikeExercise(String input) {
     final lower = input.toLowerCase();
     if (_setsRepsRegex.hasMatch(lower)) return true;
-    if (_durationRegex.hasMatch(lower) || _distanceRegex.hasMatch(lower)) {
+    final distMatch = _distanceRegex.firstMatch(lower);
+    if (distMatch != null) {
+      final unit = distMatch.group(2)!.toLowerCase();
+      // km / miles are never food units
+      if (unit.startsWith('km') ||
+          unit.startsWith('kilo') ||
+          unit.startsWith('mi')) {
+        return true;
+      }
+      for (final key in metTable.keys) {
+        if (lower.contains(key)) return true;
+      }
+    }
+    if (_durationRegex.hasMatch(lower)) {
       for (final key in metTable.keys) {
         if (lower.contains(key)) return true;
       }
@@ -308,6 +342,12 @@ abstract final class ExerciseParser {
         } else if (lowerName.contains('jog')) {
           minPerKm = 7.5; // ~8 km/h
           displayActivity = 'Jogging';
+        } else if (lowerName.contains('hike') || lowerName.contains('hiking')) {
+          minPerKm = 15.0; // ~4 km/h
+          displayActivity = 'Hiking';
+        } else if (lowerName.contains('cardio') || lowerName.contains('kardio')) {
+          minPerKm = 7.5; // ~8 km/h general cardio pace
+          displayActivity = 'Cardio';
         } else {
           minPerKm = 6.0; // ~10 km/h running
           displayActivity = 'Running';
