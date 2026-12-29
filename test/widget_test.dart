@@ -113,17 +113,16 @@ void main() {
     );
     expect(
       FoodLookupService.buildGeminiUri(
-        apiKey: 'AQ.Abc123',
-        model: 'gemini-2.5-flash',
-      ).host,
-      'aiplatform.googleapis.com',
-    );
-    expect(
-      FoodLookupService.buildGeminiUri(
-        apiKey: 'AIzaSyTest',
         model: 'gemini-2.5-flash',
       ).host,
       'generativelanguage.googleapis.com',
+    );
+    expect(
+      FoodLookupService.buildGeminiUri(
+        model: 'gemini-2.5-flash',
+        vertexExpress: true,
+      ).host,
+      'aiplatform.googleapis.com',
     );
   });
 

@@ -209,13 +209,14 @@ class FoodLookupService {
     return list.isEmpty ? null : list.first;
   }
 
-  /// Builds the right Gemini REST endpoint for either:
-  /// - Vertex AI Express Mode keys (`AQ....`) -> aiplatform.googleapis.com
-  /// - Google AI Studio keys (`AIza...`) -> generativelanguage.googleapis.com
-  static Uri buildGeminiUri({required String apiKey, required String model}) {
-    final trimmedKey = apiKey.trim();
+  /// Always prefers Google AI Studio (`generativelanguage.googleapis.com`),
+  /// which supports both `AIza...` and new `AQ....` AI Studio keys.
+  static Uri buildGeminiUri({
+    required String model,
+    bool vertexExpress = false,
+  }) {
     final safeModel = model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
-    if (trimmedKey.startsWith('AQ.')) {
+    if (vertexExpress) {
       return Uri.https(
         'aiplatform.googleapis.com',
         '/v1/publishers/google/models/$safeModel:generateContent',
@@ -227,6 +228,45 @@ class FoodLookupService {
     );
   }
 
+  /// Queries `/v1beta/models` on Google AI Studio to find live `generateContent`
+  /// Flash models for the user's key (so retired model IDs never cause 404).
+  Future<List<String>> _discoverLiveFlashModels(String apiKey) async {
+    try {
+      final uri = Uri.https(
+        'generativelanguage.googleapis.com',
+        '/v1beta/models',
+      );
+      final resp = await _client.get(
+        uri,
+        headers: {'x-goog-api-key': apiKey},
+      ).timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) return [];
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! Map || decoded['models'] is! List) return [];
+
+      final flashModels = <String>[];
+      final otherModels = <String>[];
+      for (final m in decoded['models'] as List) {
+        if (m is! Map) continue;
+        final methods = m['supportedGenerationMethods'];
+        if (methods is! List || !methods.contains('generateContent')) continue;
+        final rawName = (m['name'] ?? '').toString();
+        final id = rawName.startsWith('models/')
+            ? rawName.substring('models/'.length)
+            : rawName;
+        if (id.isEmpty) continue;
+        if (id.toLowerCase().contains('flash')) {
+          flashModels.add(id);
+        } else if (id.toLowerCase().contains('gemini')) {
+          otherModels.add(id);
+        }
+      }
+      return [...flashModels, ...otherModels];
+    } catch (_) {
+      return [];
+    }
+  }
+
   Future<RemoteFoodResult> lookupWithGemini({
     required String query,
     required String apiKey,
@@ -235,12 +275,6 @@ class FoodLookupService {
     final trimmedKey = apiKey.trim();
     final primaryModel =
         model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
-
-    // Try configured model first; if HTTP 404 (retired/unknown model), try fallback IDs
-    final modelsToTry = <String>[
-      primaryModel,
-      ..._fallbackModels.where((m) => m != primaryModel),
-    ];
 
     final prompt = '''
 Estimate nutrition per 100g for the food: "$query" (Indonesian or international dish).
@@ -277,13 +311,9 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
       },
     });
 
-    String? lastErrorDetail;
-
-    for (final candidateModel in modelsToTry) {
-      final uri = buildGeminiUri(apiKey: trimmedKey, model: candidateModel);
-      http.Response response;
+    Future<http.Response> sendPost(Uri uri) async {
       try {
-        response = await _client
+        return await _client
             .post(
               uri,
               headers: {
@@ -304,40 +334,66 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
           'Request timed out. Check your connection and retry.',
         );
       }
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        return parseGeminiNutritionResponse(response.body, fallbackName: query);
-      }
-
-      lastErrorDetail = _extractApiErrorMessage(response.body);
-
-      if (response.statusCode == 404) {
-        // Model name not found on this endpoint — try next fallback model
-        continue;
-      }
-      if (response.statusCode == 400 ||
-          response.statusCode == 401 ||
-          response.statusCode == 403) {
-        throw FoodLookupException(
-          LookupFailureKind.invalidApiKey,
-          'Gemini rejected your API key (${response.statusCode}): ${lastErrorDetail ?? 'Check Settings → Gemini AI.'}',
-        );
-      }
-      if (response.statusCode == 429) {
-        throw const FoodLookupException(
-          LookupFailureKind.quotaExceeded,
-          'Gemini free-tier quota limit reached. Wait a moment and retry, or enter manually.',
-        );
-      }
-      throw FoodLookupException(
-        LookupFailureKind.invalidResponse,
-        'Gemini returned HTTP ${response.statusCode}${lastErrorDetail != null ? ': $lastErrorDetail' : '.'}',
-      );
     }
 
+    // 1. Try Google AI Studio first with the configured model
+    var response = await sendPost(buildGeminiUri(model: primaryModel));
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return parseGeminiNutritionResponse(response.body, fallbackName: query);
+    }
+
+    // 2. If 404 (model retired/not found), discover live models on their AI Studio key
+    if (response.statusCode == 404) {
+      final liveModels = await _discoverLiveFlashModels(trimmedKey);
+      final candidates = <String>[
+        ...liveModels,
+        ..._fallbackModels,
+      ].where((m) => m != primaryModel).toSet().toList();
+
+      for (final candidate in candidates.take(5)) {
+        response = await sendPost(buildGeminiUri(model: candidate));
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          return parseGeminiNutritionResponse(
+            response.body,
+            fallbackName: query,
+          );
+        }
+        if (response.statusCode != 404) break;
+      }
+    }
+
+    // 3. If AI Studio returned 401/403 and key is AQ.*, try Vertex AI Express Mode once
+    if ((response.statusCode == 401 || response.statusCode == 403) &&
+        trimmedKey.startsWith('AQ.')) {
+      final vertexResp = await sendPost(
+        buildGeminiUri(model: primaryModel, vertexExpress: true),
+      );
+      if (vertexResp.statusCode >= 200 && vertexResp.statusCode < 300) {
+        return parseGeminiNutritionResponse(
+          vertexResp.body,
+          fallbackName: query,
+        );
+      }
+    }
+
+    final errorDetail = _extractApiErrorMessage(response.body);
+    if (response.statusCode == 400 ||
+        response.statusCode == 401 ||
+        response.statusCode == 403) {
+      throw FoodLookupException(
+        LookupFailureKind.invalidApiKey,
+        'Gemini rejected your API key (${response.statusCode}): ${errorDetail ?? 'Check Settings → Gemini AI.'}',
+      );
+    }
+    if (response.statusCode == 429) {
+      throw const FoodLookupException(
+        LookupFailureKind.quotaExceeded,
+        'Gemini free-tier quota limit reached. Wait a moment and retry, or enter manually.',
+      );
+    }
     throw FoodLookupException(
-      LookupFailureKind.notFound,
-      'Gemini model "$primaryModel" returned 404${lastErrorDetail != null ? ': $lastErrorDetail' : ''}. Update the model name in Settings → Gemini AI.',
+      LookupFailureKind.invalidResponse,
+      'Gemini returned HTTP ${response.statusCode}${errorDetail != null ? ': $errorDetail' : '.'}',
     );
   }
 
