@@ -1,6 +1,27 @@
+/// Classification of a diary chat sentence so food names containing exercise
+/// words (e.g. "pre-workout drink", "isotonic for running") are never forced
+/// into exercise, and ambiguous sentences prompt the user.
+enum ExerciseIntent {
+  food,
+  exercise,
+  ambiguous,
+}
+
+class DistanceActivityOption {
+  const DistanceActivityOption({
+    required this.name,
+    required this.met,
+    required this.defaultSpeedKmh,
+  });
+
+  final String name;
+  final double met;
+  final double defaultSpeedKmh;
+}
+
 /// 100% local, offline exercise parser & MET calorie estimator (zero AI).
 ///
-/// Supports both cardio ("30 mins running and 15 mins stretching", "45 menit lari")
+/// Supports both cardio ("30 mins running and 15 mins stretching", "cycling 35km")
 /// and strength ("curls 6 kg 12x3", "bench press 40kg 3x10").
 class ParsedExerciseItem {
   const ParsedExerciseItem({
@@ -12,6 +33,9 @@ class ParsedExerciseItem {
     this.weightKg,
     this.sets,
     this.reps,
+    this.distanceKm,
+    this.speedKmh,
+    this.needsClarification = false,
   });
 
   final String exerciseName;
@@ -22,6 +46,11 @@ class ParsedExerciseItem {
   final double? weightKg;
   final int? sets;
   final int? reps;
+  final double? distanceKm;
+  final double? speedKmh;
+  final bool needsClarification;
+
+  bool get isDistanceBased => distanceKm != null && distanceKm! > 0;
 }
 
 abstract final class ExerciseParser {
@@ -156,30 +185,122 @@ abstract final class ExerciseParser {
     'stairmaster': 8.0,
   };
 
-  /// Returns true if the input clearly looks like an exercise/workout log
-  /// rather than a food log.
-  static bool looksLikeExercise(String input) {
-    final lower = input.toLowerCase();
-    if (_setsRepsRegex.hasMatch(lower)) return true;
-    final distMatch = _distanceRegex.firstMatch(lower);
-    if (distMatch != null) {
-      final unit = distMatch.group(2)!.toLowerCase();
-      // km / miles are never food units
-      if (unit.startsWith('km') ||
-          unit.startsWith('kilo') ||
-          unit.startsWith('mi')) {
+  static const List<DistanceActivityOption> distanceActivities = [
+    DistanceActivityOption(name: 'Running', met: 9.8, defaultSpeedKmh: 10.0),
+    DistanceActivityOption(name: 'Cycling', met: 7.5, defaultSpeedKmh: 20.0),
+    DistanceActivityOption(name: 'Walking', met: 3.5, defaultSpeedKmh: 5.0),
+    DistanceActivityOption(name: 'Jogging', met: 7.0, defaultSpeedKmh: 8.0),
+    DistanceActivityOption(name: 'Hiking', met: 6.0, defaultSpeedKmh: 4.0),
+    DistanceActivityOption(name: 'Swimming', met: 8.0, defaultSpeedKmh: 2.4),
+  ];
+
+  static final RegExp _foodProductCueRegex = RegExp(
+    r'\b(pre[\s-]?workout|post[\s-]?workout|drink|drinks|minuman|isotonic|isotonik|'
+    r'electrolyte|elektrolit|shake|smoothie|juice|jus|tea|teh|coffee|kopi|milk|susu|'
+    r'bar|bars|gel|gels|snack|powder|bubuk|capsule|kapsul|supplement|suplemen|'
+    r'vitamin|protein|whey|creatine|bcaa|oat|oats|bread|roti|rice|nasi|meal|makanan|food)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _casualExerciseVerbRegex = RegExp(
+    r'\b(did|went|finished|worked\s+out|exercised|ran|jogged|walked|cycled|biked|swam|'
+    r'cardio|kardio|olahraga|latihan|gym|workout)\b',
+    caseSensitive: false,
+  );
+
+  static bool _hasExerciseKeyword(String text) {
+    // Strip supplement names like "pre-workout" / "post-workout" before checking
+    final cleaned = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'\b(pre|post)[\s-]?workout\b'), ' ');
+    for (final key in metTable.keys) {
+      if (RegExp(r'\b' + RegExp.escape(key) + r'\b').hasMatch(cleaned)) {
         return true;
-      }
-      for (final key in metTable.keys) {
-        if (lower.contains(key)) return true;
-      }
-    }
-    if (_durationRegex.hasMatch(lower)) {
-      for (final key in metTable.keys) {
-        if (lower.contains(key)) return true;
       }
     }
     return false;
+  }
+
+  /// Classifies a free-form diary input as food, exercise, or ambiguous.
+  static ExerciseIntent classifyIntent(String input) {
+    final lower = input.toLowerCase();
+    final hasFoodCue = _foodProductCueRegex.hasMatch(lower);
+    final hasExerciseWord = _hasExerciseKeyword(lower);
+    final hasSetsReps = _setsRepsRegex.hasMatch(lower);
+    final hasDuration = _durationRegex.hasMatch(lower);
+
+    final distMatch = _distanceRegex.firstMatch(lower);
+    bool hasKmOrMiles = false;
+    bool hasMetersWithExercise = false;
+    if (distMatch != null) {
+      final unit = distMatch.group(2)!.toLowerCase();
+      if (unit.startsWith('km') ||
+          unit.startsWith('kilo') ||
+          unit.startsWith('mi')) {
+        hasKmOrMiles = true;
+      } else if (hasExerciseWord) {
+        hasMetersWithExercise = true;
+      }
+    }
+
+    if (hasFoodCue) {
+      // Pure food/supplement names like "pre-workout drink" -> food
+      if (!hasExerciseWord && !hasSetsReps && !hasKmOrMiles && !hasDuration) {
+        return ExerciseIntent.food;
+      }
+      // Contains both a food cue and an exercise signal (e.g. "isotonic for running")
+      if (hasExerciseWord || hasSetsReps || hasKmOrMiles || hasDuration) {
+        return ExerciseIntent.ambiguous;
+      }
+      return ExerciseIntent.food;
+    }
+
+    if (hasSetsReps ||
+        hasKmOrMiles ||
+        hasMetersWithExercise ||
+        (hasDuration && hasExerciseWord)) {
+      return ExerciseIntent.exercise;
+    }
+
+    if (hasExerciseWord && _casualExerciseVerbRegex.hasMatch(lower)) {
+      return ExerciseIntent.exercise;
+    }
+
+    return ExerciseIntent.food;
+  }
+
+  /// Returns true if the input clearly looks like an exercise/workout log
+  /// rather than a food log.
+  static bool looksLikeExercise(String input) =>
+      classifyIntent(input) == ExerciseIntent.exercise;
+
+  /// Recomputes a distance-based exercise using an explicit activity and speed (km/h).
+  static ParsedExerciseItem buildDistanceItem({
+    required String activityName,
+    required double distanceKm,
+    required double speedKmh,
+    required double bodyWeightKg,
+    double? metOverride,
+  }) {
+    final safeKg = bodyWeightKg > 20 ? bodyWeightKg : 70.0;
+    final safeSpeed = speedKmh > 0.5 ? speedKmh : 10.0;
+    final hours = distanceKm / safeSpeed;
+    final minutes = hours * 60.0;
+    final met = metOverride ?? _lookupMet(activityName, fallback: 7.0);
+    final kcal = (met * safeKg * hours).roundToDouble();
+    final distLabel = distanceKm == distanceKm.roundToDouble()
+        ? '${distanceKm.round()} km'
+        : '${distanceKm.toStringAsFixed(1)} km';
+    return ParsedExerciseItem(
+      exerciseName: '$activityName ($distLabel)',
+      category: 'cardio',
+      durationMinutes: minutes,
+      metValue: met,
+      estimatedKcal: kcal,
+      distanceKm: distanceKm,
+      speedKmh: safeSpeed,
+      needsClarification: false,
+    );
   }
 
   /// Parses an exercise string into one or more [ParsedExerciseItem]s.
@@ -232,7 +353,22 @@ abstract final class ExerciseParser {
       }
     }
 
-    return parsedSlots.whereType<ParsedExerciseItem>().toList();
+    final results = parsedSlots.whereType<ParsedExerciseItem>().toList();
+    if (results.isEmpty && classifyIntent(input) == ExerciseIntent.exercise) {
+      final fallbackName = _cleanName(input, fallback: 'Cardio');
+      final met = _lookupMet(fallbackName, fallback: 6.0);
+      results.add(
+        ParsedExerciseItem(
+          exerciseName: fallbackName,
+          category: 'cardio',
+          durationMinutes: 30,
+          metValue: met,
+          estimatedKcal: (met * safeWeight * 0.5).roundToDouble(),
+          needsClarification: true,
+        ),
+      );
+    }
+    return results;
   }
 
   static bool _looksLikeKnownExerciseName(String text) {
@@ -297,7 +433,14 @@ abstract final class ExerciseParser {
           (unit.startsWith('h') || unit == 'jam') ? rawDur * 60.0 : rawDur;
       working = working.replaceRange(dMatch.start, dMatch.end, ' ');
       final name = _cleanName(working, fallback: 'Exercise');
-      final met = _lookupMet(name, fallback: 4.5);
+      final lowerName = name.toLowerCase();
+      final isGeneric = lowerName == 'exercise' ||
+          lowerName.contains('cardio') ||
+          lowerName.contains('kardio') ||
+          lowerName.contains('workout') ||
+          lowerName.contains('olahraga') ||
+          lowerName.contains('latihan');
+      final met = _lookupMet(name, fallback: 5.0);
       final kcal = (met * bodyKg * (minutes / 60.0)).roundToDouble();
 
       return ParsedExerciseItem(
@@ -306,10 +449,11 @@ abstract final class ExerciseParser {
         durationMinutes: minutes,
         metValue: met,
         estimatedKcal: kcal,
+        needsClarification: isGeneric,
       );
     }
 
-    // Distance-based cardio (e.g. "ran 5km in the afternoon", "walked 3 miles", "swam 1000m")
+    // Distance-based cardio (e.g. "cycling 35km", "ran 5km", "I did cardio for 50km today")
     final distMatch = _distanceRegex.firstMatch(working);
     if (distMatch != null) {
       final rawDist =
@@ -322,41 +466,52 @@ abstract final class ExerciseParser {
           _ => rawDist,
         };
         working = working.replaceRange(distMatch.start, distMatch.end, ' ');
-        final rawName = _cleanName(working, fallback: 'Running');
+        final rawName = _cleanName(working, fallback: 'Cardio');
         final lowerName = rawName.toLowerCase();
-        final double minPerKm;
+
+        final double speedKmh;
         final String displayActivity;
+        bool unclear = false;
+
         if (lowerName.contains('walk') || lowerName.contains('jalan')) {
-          minPerKm = 12.0; // ~5 km/h
+          speedKmh = 5.0;
           displayActivity = 'Walking';
         } else if (lowerName.contains('cycl') ||
             lowerName.contains('bike') ||
             lowerName.contains('sepeda')) {
-          minPerKm = 3.0; // ~20 km/h
+          speedKmh = 20.0;
           displayActivity = 'Cycling';
         } else if (lowerName.contains('swim') ||
             lowerName.contains('swam') ||
             lowerName.contains('renang')) {
-          minPerKm = 25.0; // ~2.4 km/h
+          speedKmh = 2.4;
           displayActivity = 'Swimming';
         } else if (lowerName.contains('jog')) {
-          minPerKm = 7.5; // ~8 km/h
+          speedKmh = 8.0;
           displayActivity = 'Jogging';
         } else if (lowerName.contains('hike') || lowerName.contains('hiking')) {
-          minPerKm = 15.0; // ~4 km/h
+          speedKmh = 4.0;
           displayActivity = 'Hiking';
-        } else if (lowerName.contains('cardio') || lowerName.contains('kardio')) {
-          minPerKm = 7.5; // ~8 km/h general cardio pace
-          displayActivity = 'Cardio';
-        } else {
-          minPerKm = 6.0; // ~10 km/h running
+        } else if (lowerName.contains('run') ||
+            lowerName.contains('ran') ||
+            lowerName.contains('lari') ||
+            lowerName.contains('sprint')) {
+          speedKmh = 10.0;
           displayActivity = 'Running';
+        } else {
+          // Generic/unclear distance activity (e.g. "I did cardio for 50km today", "50km")
+          speedKmh = 8.0;
+          displayActivity = 'Cardio';
+          unclear = true;
         }
-        final minutes = km * minPerKm;
-        final met = _lookupMet(displayActivity, fallback: 9.8);
-        final kcal = (met * bodyKg * (minutes / 60.0)).roundToDouble();
-        final distLabel =
-            km == km.roundToDouble() ? '${km.round()} km' : '${km.toStringAsFixed(1)} km';
+
+        final hours = km / speedKmh;
+        final minutes = hours * 60.0;
+        final met = _lookupMet(displayActivity, fallback: 7.0);
+        final kcal = (met * bodyKg * hours).roundToDouble();
+        final distLabel = km == km.roundToDouble()
+            ? '${km.round()} km'
+            : '${km.toStringAsFixed(1)} km';
 
         return ParsedExerciseItem(
           exerciseName: '$displayActivity ($distLabel)',
@@ -364,6 +519,9 @@ abstract final class ExerciseParser {
           durationMinutes: minutes,
           metValue: met,
           estimatedKcal: kcal,
+          distanceKm: km,
+          speedKmh: speedKmh,
+          needsClarification: unclear,
         );
       }
     }

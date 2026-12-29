@@ -262,20 +262,57 @@ void main() {
     expect(mixed[3].reps, 20);
     expect(mixed[3].sets, 10);
 
-    // Generic cardio + km distance never gets misrouted to food
+    // Generic cardio + km distance -> exercise with clarification prompt
     expect(
-      ExerciseParser.looksLikeExercise(
-        'I did an ungodly amount of cardio for 50km today',
-      ),
-      isTrue,
+      ExerciseParser.classifyIntent('I did cardio for 50km today'),
+      ExerciseIntent.exercise,
     );
     final cardio50 = ExerciseParser.parse(
-      'I did an ungodly amount of cardio for 50km today',
+      'I did cardio for 50km today',
       bodyWeightKg: 95,
     );
     expect(cardio50.length, 1);
-    expect(cardio50.first.exerciseName, 'Cardio (50 km)');
+    expect(cardio50.first.distanceKm, 50);
+    expect(cardio50.first.needsClarification, isTrue);
     expect(cardio50.first.estimatedKcal, greaterThan(1000));
+
+    // Distance cycling ("cycling 35km") -> realistic speed-based duration & kcal
+    expect(
+      ExerciseParser.classifyIntent('cycling 35km'),
+      ExerciseIntent.exercise,
+    );
+    final cycle35 = ExerciseParser.parse('cycling 35km', bodyWeightKg: 70);
+    expect(cycle35.length, 1);
+    expect(cycle35.first.exerciseName, 'Cycling (35 km)');
+    expect(cycle35.first.distanceKm, 35);
+    expect(cycle35.first.speedKmh, 20.0);
+    expect(cycle35.first.durationMinutes, closeTo(105.0, 0.1)); // 35 / 20 * 60
+    expect(cycle35.first.needsClarification, isFalse);
+    expect(cycle35.first.estimatedKcal, (7.5 * 70 * (35 / 20)).roundToDouble());
+
+    // Editable speed recalculation (e.g. faster cycling at 25 km/h)
+    final fasterCycle = ExerciseParser.buildDistanceItem(
+      activityName: 'Cycling',
+      distanceKm: 35,
+      speedKmh: 25,
+      bodyWeightKg: 70,
+    );
+    expect(fasterCycle.durationMinutes, closeTo(84.0, 0.1));
+    expect(fasterCycle.estimatedKcal, (7.5 * 70 * (35 / 25)).roundToDouble());
+
+    // Food names with exercise words are NOT forced into exercise
+    expect(
+      ExerciseParser.classifyIntent('pre-workout drink'),
+      ExerciseIntent.food,
+    );
+    expect(
+      ExerciseParser.classifyIntent('isotonic for running'),
+      ExerciseIntent.ambiguous,
+    );
+    expect(
+      ExerciseParser.classifyIntent('nasi goreng 200g'),
+      ExerciseIntent.food,
+    );
   });
 
   test('Weight CRUD and Water add/undo persist in SQLite', () async {

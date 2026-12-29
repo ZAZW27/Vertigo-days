@@ -203,16 +203,41 @@ class _DiaryScreenState extends State<DiaryScreen> {
     final raw = _inputController.text.trim();
     if (raw.isEmpty) return;
 
-    // 0. Check if input is an exercise / strength log (100% local, zero AI)
-    if (ExerciseParser.looksLikeExercise(raw)) {
+    // 0. Check if input is exercise, food, or ambiguous (100% local, zero AI)
+    var intent = ExerciseParser.classifyIntent(raw);
+    if (intent == ExerciseIntent.ambiguous) {
+      if (!mounted) return;
+      final choice = await showFoodOrExerciseSheet(context, input: raw);
+      if (choice == null) return; // cancelled
+      intent = choice == 'exercise'
+          ? ExerciseIntent.exercise
+          : ExerciseIntent.food;
+    }
+
+    if (intent == ExerciseIntent.exercise) {
       final latestW = await _repo.getLatestWeight();
       final bodyKg = latestW?.weightKg ?? 70.0;
-      final exercises = ExerciseParser.parse(raw, bodyWeightKg: bodyKg);
-      if (exercises.isNotEmpty) {
+      final parsed = ExerciseParser.parse(raw, bodyWeightKg: bodyKg);
+      final resolved = <ParsedExerciseItem>[];
+      for (final item in parsed) {
+        if (item.needsClarification || item.isDistanceBased) {
+          if (!mounted) return;
+          final confirmed = await showConfirmExerciseSheet(
+            context,
+            item: item,
+            bodyWeightKg: bodyKg,
+          );
+          if (confirmed == null) return; // cancelled, keep typed text
+          resolved.add(confirmed);
+        } else {
+          resolved.add(item);
+        }
+      }
+      if (resolved.isNotEmpty) {
         await _repo.createExerciseEntry(
           entryDate: _dateKey,
           rawText: raw,
-          exercises: exercises,
+          exercises: resolved,
         );
         _inputController.clear();
         setState(() {

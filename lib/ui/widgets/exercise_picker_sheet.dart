@@ -1110,3 +1110,343 @@ class _ExerciseGlyphPainter extends CustomPainter {
   bool shouldRepaint(covariant _ExerciseGlyphPainter oldDelegate) =>
       oldDelegate.kind != kind || oldDelegate.color != color;
 }
+
+/// Shown when an input could reasonably be either food or exercise
+/// (e.g. "isotonic for running"). Returns 'food', 'exercise', or null.
+Future<String?> showFoodOrExerciseSheet(
+  BuildContext context, {
+  required String input,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: RemahColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (context) => SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: RemahColors.onSurface40,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Food or exercise?',
+              style: RemahTypography.title.copyWith(
+                color: RemahColors.onSurface,
+                fontSize: 18,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '"$input" mentions both a food/drink and an activity. How should Vertigo log it?',
+              style: RemahTypography.caption.copyWith(
+                color: RemahColors.onSurface72,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 18),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).pop('food'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: RemahColors.accent,
+                foregroundColor: RemahColors.text,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: const Text('Log as Food'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: () => Navigator.of(context).pop('exercise'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: RemahColors.onSurface,
+                side: const BorderSide(color: RemahColors.onSurface40),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: const Text('Log as Exercise'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Shown for distance-based exercises (to confirm/edit default speed km/h)
+/// and for unclear/generic exercise inputs (to pick which activity it was).
+Future<ParsedExerciseItem?> showConfirmExerciseSheet(
+  BuildContext context, {
+  required ParsedExerciseItem item,
+  required double bodyWeightKg,
+}) {
+  return showModalBottomSheet<ParsedExerciseItem>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: RemahColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (context) => _ConfirmExerciseSheet(
+      item: item,
+      bodyWeightKg: bodyWeightKg,
+    ),
+  );
+}
+
+class _ConfirmExerciseSheet extends StatefulWidget {
+  const _ConfirmExerciseSheet({
+    required this.item,
+    required this.bodyWeightKg,
+  });
+
+  final ParsedExerciseItem item;
+  final double bodyWeightKg;
+
+  @override
+  State<_ConfirmExerciseSheet> createState() => _ConfirmExerciseSheetState();
+}
+
+class _ConfirmExerciseSheetState extends State<_ConfirmExerciseSheet> {
+  late DistanceActivityOption _selected;
+  late final TextEditingController _valueCtrl;
+
+  bool get _isDistance => widget.item.isDistanceBased;
+
+  @override
+  void initState() {
+    super.initState();
+    final lowerName = widget.item.exerciseName.toLowerCase();
+    _selected = ExerciseParser.distanceActivities.firstWhere(
+      (opt) => lowerName.contains(opt.name.toLowerCase()),
+      orElse: () => ExerciseParser.distanceActivities.first,
+    );
+    if (_isDistance) {
+      final initialSpeed = widget.item.needsClarification
+          ? _selected.defaultSpeedKmh
+          : (widget.item.speedKmh ?? _selected.defaultSpeedKmh);
+      _valueCtrl = TextEditingController(text: _fmt(initialSpeed));
+    } else {
+      _valueCtrl = TextEditingController(
+        text: widget.item.durationMinutes.round().toString(),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _valueCtrl.dispose();
+    super.dispose();
+  }
+
+  String _fmt(double v) =>
+      v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
+
+  double get _enteredValue =>
+      double.tryParse(_valueCtrl.text.trim().replaceAll(',', '.')) ??
+      (_isDistance ? _selected.defaultSpeedKmh : 30.0);
+
+  ParsedExerciseItem _buildPreview() {
+    final safeKg = widget.bodyWeightKg > 20 ? widget.bodyWeightKg : 70.0;
+    if (_isDistance) {
+      return ExerciseParser.buildDistanceItem(
+        activityName: _selected.name,
+        distanceKm: widget.item.distanceKm!,
+        speedKmh: _enteredValue > 0.5 ? _enteredValue : _selected.defaultSpeedKmh,
+        bodyWeightKg: safeKg,
+        metOverride: _selected.met,
+      );
+    } else {
+      final mins = _enteredValue > 0 ? _enteredValue : 30.0;
+      final kcal = (_selected.met * safeKg * (mins / 60.0)).roundToDouble();
+      return ParsedExerciseItem(
+        exerciseName: _selected.name,
+        category: 'cardio',
+        durationMinutes: mins,
+        metValue: _selected.met,
+        estimatedKcal: kcal,
+      );
+    }
+  }
+
+  String _formatDuration(double minutes) {
+    final totalMin = minutes.round();
+    if (totalMin < 60) return '$totalMin min';
+    final h = totalMin ~/ 60;
+    final m = totalMin % 60;
+    return m == 0 ? '${h}h' : '${h}h ${m}m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = _buildPreview();
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: RemahColors.onSurface40,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              widget.item.needsClarification
+                  ? 'Which activity was this?'
+                  : 'Confirm speed & duration',
+              style: RemahTypography.title.copyWith(
+                color: RemahColors.onSurface,
+                fontSize: 18,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _isDistance
+                  ? 'Distance: ${_fmt(widget.item.distanceKm!)} km — adjust speed if needed'
+                  : 'Pick the activity and duration to estimate calories burned',
+              style: RemahTypography.caption.copyWith(
+                color: RemahColors.onSurface72,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: ExerciseParser.distanceActivities.map((opt) {
+                final isSelected = opt.name == _selected.name;
+                return GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _selected = opt;
+                      if (_isDistance) {
+                        _valueCtrl.text = _fmt(opt.defaultSpeedKmh);
+                      }
+                    });
+                  },
+                  child: AnimatedContainer(
+                    duration: RemahMotion.fast,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? RemahColors.accent
+                          : RemahColors.onSurface14,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      opt.name,
+                      style: RemahTypography.label.copyWith(
+                        color: isSelected
+                            ? RemahColors.text
+                            : RemahColors.onSurface,
+                        fontWeight:
+                            isSelected ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _valueCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              style: RemahTypography.bodyStrong.copyWith(
+                color: RemahColors.onSurface,
+                fontSize: 16,
+              ),
+              decoration: InputDecoration(
+                labelText: _isDistance ? 'Average speed' : 'Duration',
+                labelStyle: RemahTypography.label.copyWith(
+                  color: RemahColors.onSurface72,
+                ),
+                suffixText: _isDistance ? 'km/h' : 'min',
+                suffixStyle: RemahTypography.label.copyWith(
+                  color: RemahColors.onSurface72,
+                ),
+                filled: true,
+                fillColor: RemahColors.onSurface10,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: RemahColors.onSurface10,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Est. duration: ${_formatDuration(preview.durationMinutes)}',
+                    style: RemahTypography.label.copyWith(
+                      color: RemahColors.onSurface,
+                    ),
+                  ),
+                  Text(
+                    '~${preview.estimatedKcal.round()} kcal',
+                    style: RemahTypography.bodyStrong.copyWith(
+                      color: RemahColors.accent,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).pop(preview),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: RemahColors.accent,
+                foregroundColor: RemahColors.text,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: Text(
+                'Log ${preview.exerciseName} · ~${preview.estimatedKcal.round()} kcal',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
