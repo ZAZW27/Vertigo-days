@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
+import 'package:remah/core/services/secure_key_store.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -22,6 +23,55 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
+  final SecureKeyStore _keyStore = SecureKeyStore();
+  String? _maskedGeminiKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadKeyMask();
+  }
+
+  Future<void> _loadKeyMask() async {
+    final key = await _keyStore.getGeminiApiKey();
+    if (!mounted) return;
+    setState(() => _maskedGeminiKey = SecureKeyStore.maskKey(key));
+  }
+
+  Future<void> _editGeminiKey() async {
+    final existing = await _keyStore.getGeminiApiKey();
+    if (!mounted) return;
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (_) => _EditTextDialog(
+        title: 'Gemini API key',
+        hint: 'Paste your Google AI Studio key',
+        initialValue: existing ?? '',
+        obscure: true,
+        allowClear: existing != null && existing.isNotEmpty,
+      ),
+    );
+    if (result != null) {
+      await _keyStore.setGeminiApiKey(result.isEmpty ? null : result);
+      await _loadKeyMask();
+    }
+  }
+
+  Future<void> _editGeminiModel(String currentModel) async {
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (_) => _EditTextDialog(
+        title: 'Gemini model name',
+        hint: 'e.g. gemini-2.5-flash',
+        initialValue: currentModel,
+      ),
+    );
+    if (result != null && result.trim().isNotEmpty) {
+      await _repo.updateSettings(
+        UserSettingsCompanion(geminiModel: Value(result.trim())),
+      );
+    }
+  }
 
   Future<void> _editIntGoal({
     required String title,
@@ -244,14 +294,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           style: RemahTypography.bodyStrong,
                         ),
                         const SizedBox(height: 10),
-                        const RemahInputTile(
+                        RemahInputTile(
                           label: 'API key (stored securely on device)',
-                          value: 'Configured in Phase 3',
+                          value: _maskedGeminiKey ?? 'Not set',
+                          onTap: _editGeminiKey,
                         ),
                         const SizedBox(height: 8),
                         RemahInputTile(
                           label: 'Model',
                           value: model,
+                          onTap: () => _editGeminiModel(model),
                         ),
                         const SizedBox(height: 8),
                         const Text(
@@ -399,6 +451,99 @@ class _EditIntDialogState extends State<_EditIntDialog> {
               Navigator.of(context).pop(parsed);
             }
           },
+          child: Text(
+            'Save',
+            style:
+                RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EditTextDialog extends StatefulWidget {
+  const _EditTextDialog({
+    required this.title,
+    required this.hint,
+    required this.initialValue,
+    this.obscure = false,
+    this.allowClear = false,
+  });
+
+  final String title;
+  final String hint;
+  final String initialValue;
+  final bool obscure;
+  final bool allowClear;
+
+  @override
+  State<_EditTextDialog> createState() => _EditTextDialogState();
+}
+
+class _EditTextDialogState extends State<_EditTextDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialValue);
+  late bool _obscure = widget.obscure;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: RemahColors.surface,
+      title: Text(
+        widget.title,
+        style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
+      ),
+      content: TextField(
+        controller: _controller,
+        obscureText: _obscure,
+        autofocus: true,
+        style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
+        cursorColor: RemahColors.accent,
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          hintStyle: RemahTypography.label,
+          suffixIcon: widget.obscure
+              ? IconButton(
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                  icon: Icon(
+                    _obscure
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    color: RemahColors.onSurface72,
+                    size: 20,
+                  ),
+                )
+              : null,
+          enabledBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: RemahColors.onSurface40),
+          ),
+          focusedBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: RemahColors.accent),
+          ),
+        ),
+      ),
+      actions: [
+        if (widget.allowClear)
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(''),
+            child: Text(
+              'Remove',
+              style: RemahTypography.label.copyWith(color: RemahColors.accent),
+            ),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel', style: RemahTypography.label),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
           child: Text(
             'Save',
             style:

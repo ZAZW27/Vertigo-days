@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remah/core/services/food_input_parser.dart';
+import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
@@ -60,6 +63,85 @@ void main() {
     // Delete entry
     await repo.deleteEntry(entryId);
     expect(await repo.getEntriesForDate('2026-12-29'), isEmpty);
+  });
+
+  test('Gemini structured JSON parser validates ranges and preserves nulls', () {
+    final body = jsonEncode({
+      'candidates': [
+        {
+          'content': {
+            'parts': [
+              {
+                'text': jsonEncode({
+                  'name': 'Soto ayam',
+                  'kcal_per_100g': 95,
+                  'carbs_per_100g': 6.5,
+                  'protein_per_100g': 8.2,
+                  'fat_per_100g': 3.5,
+                  'fiber_per_100g': null,
+                  'sugar_per_100g': 9999, // out of sensible range -> null
+                  'benefit_note': 'Warm, protein-rich broth.',
+                  'default_portion_label': '1 mangkuk',
+                  'default_portion_grams': 300,
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    final result = FoodLookupService.parseGeminiNutritionResponse(
+      body,
+      fallbackName: 'soto',
+    );
+    expect(result.name, 'Soto ayam');
+    expect(result.isAiEstimate, isTrue);
+    expect(result.kcalPer100g, 95);
+    expect(result.fiberPer100g, isNull);
+    expect(result.sugarPer100g, isNull);
+    expect(result.defaultPortionGrams, 300);
+  });
+
+  test('Pending lookup items are excluded from totals until resolved',
+      () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final repo = VertigoRepository(db);
+
+    await repo.createFoodEntry(
+      entryDate: '2026-12-29',
+      rawText: 'rendang padang',
+      items: const [
+        PendingFoodDraft(
+          name: 'rendang padang',
+          grams: 100,
+          itemStatus: 'pending',
+        ),
+      ],
+    );
+
+    final before = await repo.getEntriesForDate('2026-12-29');
+    expect(before.first.entry.status, 'pending');
+    expect(before.first.totalKcal, 0);
+
+    await repo.resolvePendingEntryItem(
+      pendingItem: before.first.items.first,
+      resolved: const PendingFoodDraft(
+        name: 'Rendang sapi',
+        grams: 100,
+        kcal: 193,
+        protein: 22.6,
+        carbs: 7.8,
+        fat: 7.9,
+        source: 'gemini',
+        isAiEstimate: true,
+      ),
+    );
+
+    final after = await repo.getEntriesForDate('2026-12-29');
+    expect(after.first.entry.status, 'ready');
+    expect(after.first.totalKcal, 193);
   });
 
   testWidgets('Vertigo shell renders all 5 tabs', (tester) async {

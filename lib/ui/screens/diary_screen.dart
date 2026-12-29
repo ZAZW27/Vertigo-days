@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/services/food_input_parser.dart';
+import 'package:remah/core/services/food_lookup_service.dart';
+import 'package:remah/core/services/secure_key_store.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -22,10 +24,14 @@ class DiaryScreen extends StatefulWidget {
 
 class _DiaryScreenState extends State<DiaryScreen> {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
+  final FoodLookupService _lookupService = FoodLookupService();
+  final SecureKeyStore _keyStore = SecureKeyStore();
   DateTime _selectedDate = DateTime.now();
   int _dateDirection = 1;
   final _inputController = TextEditingController();
   bool _hasText = false;
+  bool _lookingUpOnline = false;
+  String? _statusBanner;
 
   UserSetting? _settings;
   List<DiaryEntryWithItems> _entries = [];
@@ -201,16 +207,69 @@ class _DiaryScreenState extends State<DiaryScreen> {
         }
       }
 
-      // 3. Unknown locally -> manual entry or Pending lookup
+      // 3. Unknown locally -> try Open Food Facts -> Gemini (or offline/error -> keep text & offer retry/pending)
       if (chosenFood == null) {
+        final settings = await widget.db.getSettings();
+        final apiKey = await _keyStore.getGeminiApiKey();
+
+        setState(() {
+          _lookingUpOnline = true;
+          _statusBanner = 'Looking up "${parsed.query}" online...';
+        });
+
+        RemoteFoodResult? remote;
+        String? lookupError;
+        bool isNetworkOrQuota = false;
+
+        try {
+          remote = await _lookupService.lookupOnline(
+            query: parsed.query,
+            geminiApiKey: apiKey,
+            geminiModel: settings.geminiModel,
+          );
+        } on FoodLookupException catch (e) {
+          lookupError = e.message;
+          isNetworkOrQuota = e.kind == LookupFailureKind.offline ||
+              e.kind == LookupFailureKind.quotaExceeded;
+        } catch (e) {
+          lookupError = 'Lookup failed: $e';
+          isNetworkOrQuota = true;
+        } finally {
+          if (mounted) {
+            setState(() {
+              _lookingUpOnline = false;
+              _statusBanner = null;
+            });
+          }
+        }
+
         if (!mounted) return;
+        if (remote != null) {
+          final reviewed = await showReviewRemoteFoodSheet(
+            context,
+            repo: _repo,
+            result: remote,
+            initialGrams: parsed.grams,
+          );
+          if (reviewed == null) return;
+          drafts.add(reviewed);
+          continue;
+        }
+
+        // On offline/quota error, keep user's text in the input box and let them retry or save Pending
         final unknownDraft = await showUnknownFoodSheet(
           context,
           repo: _repo,
           query: parsed.query,
           parsedGrams: parsed.grams,
+          errorMessage: lookupError,
         );
-        if (unknownDraft == null) return;
+        if (unknownDraft == null) {
+          if (isNetworkOrQuota && mounted) {
+            setState(() => _statusBanner = lookupError);
+          }
+          return; // keeps typed text intact for instant retry!
+        }
         drafts.add(unknownDraft);
         continue;
       }
@@ -262,8 +321,76 @@ class _DiaryScreenState extends State<DiaryScreen> {
       items: drafts,
     );
     _inputController.clear();
-    setState(() => _suggestions = []);
+    setState(() {
+      _suggestions = [];
+      _statusBanner = null;
+    });
     await _loadAll();
+  }
+
+  Future<void> _resolvePendingItem(EntryItem pendingItem) async {
+    final settings = await widget.db.getSettings();
+    final apiKey = await _keyStore.getGeminiApiKey();
+
+    setState(() {
+      _lookingUpOnline = true;
+      _statusBanner = 'Resolving "${pendingItem.name}"...';
+    });
+
+    RemoteFoodResult? remote;
+    String? err;
+    try {
+      remote = await _lookupService.lookupOnline(
+        query: pendingItem.name,
+        geminiApiKey: apiKey,
+        geminiModel: settings.geminiModel,
+      );
+    } on FoodLookupException catch (e) {
+      err = e.message;
+    } catch (e) {
+      err = 'Lookup failed: $e';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _lookingUpOnline = false;
+          _statusBanner = err;
+        });
+      }
+    }
+
+    if (!mounted) return;
+    if (remote != null) {
+      final reviewed = await showReviewRemoteFoodSheet(
+        context,
+        repo: _repo,
+        result: remote,
+        initialGrams: pendingItem.grams,
+      );
+      if (reviewed != null) {
+        await _repo.resolvePendingEntryItem(
+          pendingItem: pendingItem,
+          resolved: reviewed,
+        );
+        setState(() => _statusBanner = null);
+        await _loadAll();
+      }
+    } else {
+      final manual = await showUnknownFoodSheet(
+        context,
+        repo: _repo,
+        query: pendingItem.name,
+        parsedGrams: pendingItem.grams,
+        errorMessage: err,
+      );
+      if (manual != null && manual.itemStatus == 'ready') {
+        await _repo.resolvePendingEntryItem(
+          pendingItem: pendingItem,
+          resolved: manual,
+        );
+        setState(() => _statusBanner = null);
+        await _loadAll();
+      }
+    }
   }
 
   Future<void> _editEntryItem(EntryItem item) async {
@@ -377,6 +504,56 @@ class _DiaryScreenState extends State<DiaryScreen> {
             ),
           ),
         ),
+        if (_lookingUpOnline || _statusBanner != null)
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: RemahColors.surface,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                if (_lookingUpOnline) ...[
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: RemahColors.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ] else ...[
+                  const Icon(
+                    Icons.wifi_off_rounded,
+                    size: 16,
+                    color: RemahColors.accent,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: Text(
+                    _statusBanner ?? 'Looking up...',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: RemahTypography.caption.copyWith(
+                      color: RemahColors.onSurface,
+                    ),
+                  ),
+                ),
+                if (!_lookingUpOnline)
+                  GestureDetector(
+                    onTap: () => setState(() => _statusBanner = null),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: RemahColors.onSurface72,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         if (_suggestions.isNotEmpty) _buildSuggestionsBar(),
         if (_suggestions.isEmpty) _buildRecentChips(),
         _buildChatInputBar(),
@@ -584,9 +761,25 @@ class _DiaryScreenState extends State<DiaryScreen> {
                   ),
                   const SizedBox(height: 5),
                   if (isPending)
-                    const Text(
-                      'Pending lookup — not counted in totals yet',
-                      style: RemahTypography.caption,
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Pending lookup — not counted in totals yet',
+                            style: RemahTypography.caption,
+                          ),
+                        ),
+                        RemahTapScale(
+                          onTap: _lookingUpOnline
+                              ? null
+                              : () => _resolvePendingItem(item),
+                          haptic: true,
+                          child: const RemahNutrientChip(
+                            label: 'Resolve now',
+                            highlighted: true,
+                          ),
+                        ),
+                      ],
                     )
                   else
                     Wrap(

@@ -12,8 +12,8 @@ import 'package:remah/ui/widgets/remah_cards.dart';
 
 /// 4-step minimalist onboarding:
 /// Step 1: Date of Birth (3-column Month / Day / Year wheel)
-/// Step 2: Select Height (tap-to-type + cm/ft live conversion + vertical carousel ruler)
-/// Step 3: Select Weight (tap-to-type + kg/lbs live conversion + horizontal carousel ruler + live BMI)
+/// Step 2: Select Height (inline editable number + cm/ft conversion + vertical carousel ruler)
+/// Step 3: Select Weight (inline editable number + kg/lbs conversion + horizontal carousel ruler + live BMI)
 /// Step 4: Daily Goals (auto-suggested from Steps 1-3) + "Save foods on this phone"
 class FirstLaunchScreen extends StatefulWidget {
   const FirstLaunchScreen({
@@ -34,11 +34,8 @@ class FirstLaunchScreen extends StatefulWidget {
 class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
   static const int _totalSteps = 4;
   static const int _minYear = 1940;
-  static const double _minHeightCm = 100;
-  static const double _maxHeightCm = 240;
-  static const double _minWeightKg = 30;
-  static const double _maxWeightKg = 200;
   static const double _lbsPerKg = 2.2046226218;
+  static const double _cmPerFoot = 30.48;
   static const double _cmPerInch = 2.54;
 
   static const List<String> _months = [
@@ -61,8 +58,8 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
 
   // Step 1: DOB wheel state (default 22 yrs ago)
   late final int _maxYear = DateTime.now().year - 10;
-  late int _selectedMonth = 3; // 1..12
-  late int _selectedDay = 13; // 1..31
+  late int _selectedMonth = 3;
+  late int _selectedDay = 13;
   late int _selectedYear = DateTime.now().year - 22;
 
   late final FixedExtentScrollController _monthCtrl =
@@ -72,13 +69,19 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
   late final FixedExtentScrollController _yearCtrl =
       FixedExtentScrollController(initialItem: _selectedYear - _minYear);
 
-  // Step 2: Height (stored in cm; unit toggle converts live)
+  // Step 2: Height (stored in cm; uncapped positive value; inline editable)
   double _heightCm = 170;
   bool _useFeet = false;
+  late final TextEditingController _heightInlineCtrl =
+      TextEditingController(text: '170');
+  final FocusNode _heightFocus = FocusNode();
 
-  // Step 3: Weight (stored in kg; unit toggle converts live)
+  // Step 3: Weight (stored in kg; uncapped positive value; inline editable)
   double _weightKg = 68.0;
   bool _useLbs = false;
+  late final TextEditingController _weightInlineCtrl =
+      TextEditingController(text: '68');
+  final FocusNode _weightFocus = FocusNode();
 
   // Step 4: Goals & Storage
   final _kcalController = TextEditingController(text: '2000');
@@ -94,6 +97,10 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
     _monthCtrl.dispose();
     _dayCtrl.dispose();
     _yearCtrl.dispose();
+    _heightInlineCtrl.dispose();
+    _heightFocus.dispose();
+    _weightInlineCtrl.dispose();
+    _weightFocus.dispose();
     _kcalController.dispose();
     _carbsController.dispose();
     _proteinController.dispose();
@@ -117,7 +124,7 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
         (now.month == dob.month && now.day < dob.day)) {
       age--;
     }
-    return age.clamp(10, 100);
+    return age.clamp(10, 120);
   }
 
   double get _bmi {
@@ -128,6 +135,7 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
 
   String get _kemenkesBmiLabel {
     final b = _bmi;
+    if (b <= 0) return '-';
     if (b < 17.0) return 'Sangat kurus';
     if (b < 18.5) return 'Kurus';
     if (b <= 25.0) return 'Normal';
@@ -135,83 +143,65 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
     return 'Obesitas';
   }
 
-  String _formatHeightDisplay() {
+  String _heightTextForUnit() {
     if (!_useFeet) {
       return _heightCm == _heightCm.roundToDouble()
           ? _heightCm.round().toString()
           : _heightCm.toStringAsFixed(1);
     }
-    final totalInches = (_heightCm / _cmPerInch).round();
-    final ft = totalInches ~/ 12;
-    final inches = totalInches % 12;
-    return "$ft'$inches\"";
+    return (_heightCm / _cmPerFoot).toStringAsFixed(2);
   }
 
-  String _formatWeightDisplay() {
+  String _weightTextForUnit() {
     final val = _useLbs ? _weightKg * _lbsPerKg : _weightKg;
     return val == val.roundToDouble()
         ? val.round().toString()
         : val.toStringAsFixed(1);
   }
 
-  Future<void> _typeHeight() async {
-    if (!_useFeet) {
-      final entered = await showDialog<double>(
-        context: context,
-        builder: (_) => _SingleNumberDialog(
-          title: 'Enter height',
-          suffix: 'cm',
-          initialValue: _heightCm,
-          min: _minHeightCm,
-          max: _maxHeightCm,
-        ),
+  void _syncHeightController() {
+    final next = _heightTextForUnit();
+    if (_heightInlineCtrl.text != next) {
+      _heightInlineCtrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
       );
-      if (entered != null) {
-        setState(() => _heightCm = entered.clamp(_minHeightCm, _maxHeightCm));
-      }
-    } else {
-      final totalInches = (_heightCm / _cmPerInch).round();
-      final enteredCm = await showDialog<double>(
-        context: context,
-        builder: (_) => _FeetInchesDialog(
-          initialFeet: totalInches ~/ 12,
-          initialInches: totalInches % 12,
-        ),
-      );
-      if (enteredCm != null) {
-        setState(() => _heightCm = enteredCm.clamp(_minHeightCm, _maxHeightCm));
-      }
     }
   }
 
-  Future<void> _typeWeight() async {
-    final currentInUnit = _useLbs ? _weightKg * _lbsPerKg : _weightKg;
-    final minUnit = _useLbs ? _minWeightKg * _lbsPerKg : _minWeightKg;
-    final maxUnit = _useLbs ? _maxWeightKg * _lbsPerKg : _maxWeightKg;
-
-    final entered = await showDialog<double>(
-      context: context,
-      builder: (_) => _SingleNumberDialog(
-        title: 'Enter weight',
-        suffix: _useLbs ? 'lbs' : 'kg',
-        initialValue: currentInUnit,
-        min: minUnit,
-        max: maxUnit,
-      ),
-    );
-    if (entered != null) {
-      final kg = _useLbs ? entered / _lbsPerKg : entered;
-      setState(() => _weightKg = kg.clamp(_minWeightKg, _maxWeightKg));
+  void _syncWeightController() {
+    final next = _weightTextForUnit();
+    if (_weightInlineCtrl.text != next) {
+      _weightInlineCtrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
     }
+  }
+
+  void _onHeightTyped(String raw) {
+    final parsed = double.tryParse(raw.trim().replaceAll(',', '.'));
+    if (parsed == null || parsed <= 0) return;
+    setState(() {
+      _heightCm = _useFeet ? parsed * _cmPerFoot : parsed;
+    });
+  }
+
+  void _onWeightTyped(String raw) {
+    final parsed = double.tryParse(raw.trim().replaceAll(',', '.'));
+    if (parsed == null || parsed <= 0) return;
+    setState(() {
+      _weightKg = _useLbs ? parsed / _lbsPerKg : parsed;
+    });
   }
 
   void _prefillSuggestedGoals() {
     final bmr = (10 * _weightKg) + (6.25 * _heightCm) - (5 * _ageYears) + 5;
-    final suggested = (bmr * 1.375).round().clamp(1500, 4500);
-    final protein = (_weightKg * 1.6).round().clamp(60, 220);
-    final fat = ((suggested * 0.25) / 9).round().clamp(40, 130);
+    final suggested = (bmr * 1.375).round().clamp(1500, 6000);
+    final protein = (_weightKg * 1.6).round().clamp(60, 260);
+    final fat = ((suggested * 0.25) / 9).round().clamp(40, 160);
     final carbs =
-        ((suggested - protein * 4 - fat * 9) / 4).round().clamp(80, 500);
+        ((suggested - protein * 4 - fat * 9) / 4).round().clamp(80, 700);
     _kcalController.text = suggested.toString();
     _proteinController.text = protein.toString();
     _fatController.text = fat.toString();
@@ -219,6 +209,7 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
   }
 
   void _goToStep(int next) {
+    FocusScope.of(context).unfocus();
     if (next == 3) _prefillSuggestedGoals();
     setState(() => _step = next);
     _pageController.animateToPage(
@@ -229,6 +220,7 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
   }
 
   Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     final repo = VertigoRepository(widget.db);
     await repo.completeFirstLaunch(
@@ -252,107 +244,110 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            RemahPageHeader(
-              title: 'Vertigo',
-              showBack: !widget.isInitialFlow,
-              trailing: Text(
-                '${_step + 1} / $_totalSteps',
-                style: RemahTypography.label.copyWith(
-                  color: RemahColors.text64,
+    return GestureDetector(
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              RemahPageHeader(
+                title: 'Vertigo',
+                showBack: !widget.isInitialFlow,
+                trailing: Text(
+                  '${_step + 1} / $_totalSteps',
+                  style: RemahTypography.label.copyWith(
+                    color: RemahColors.text64,
+                  ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: TweenAnimationBuilder<double>(
-                  duration: RemahMotion.medium,
-                  curve: RemahMotion.easeOut,
-                  tween: Tween(begin: 0, end: (_step + 1) / _totalSteps),
-                  builder: (context, value, _) => LinearProgressIndicator(
-                    value: value,
-                    minHeight: 4,
-                    backgroundColor: RemahColors.dayFill,
-                    valueColor: const AlwaysStoppedAnimation<Color>(
-                      RemahColors.accent,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: TweenAnimationBuilder<double>(
+                    duration: RemahMotion.medium,
+                    curve: RemahMotion.easeOut,
+                    tween: Tween(begin: 0, end: (_step + 1) / _totalSteps),
+                    builder: (context, value, _) => LinearProgressIndicator(
+                      value: value,
+                      minHeight: 4,
+                      backgroundColor: RemahColors.dayFill,
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                        RemahColors.accent,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            Expanded(
-              child: PageView(
-                controller: _pageController,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  _buildDobWheelStep(),
-                  _buildHeightCarouselStep(),
-                  _buildWeightCarouselStep(),
-                  _buildGoalsStep(),
-                ],
+              Expanded(
+                child: PageView(
+                  controller: _pageController,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    _buildDobWheelStep(),
+                    _buildHeightCarouselStep(),
+                    _buildWeightCarouselStep(),
+                    _buildGoalsStep(),
+                  ],
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-              child: Row(
-                children: [
-                  if (_step > 0) ...[
-                    Expanded(
-                      child: RemahTapScale(
-                        onTap: () => _goToStep(_step - 1),
-                        haptic: true,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 15),
-                          decoration: BoxDecoration(
-                            color: RemahColors.dayFill,
-                            borderRadius: BorderRadius.circular(
-                              RemahSpacing.buttonRadius,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                child: Row(
+                  children: [
+                    if (_step > 0) ...[
+                      Expanded(
+                        child: RemahTapScale(
+                          onTap: () => _goToStep(_step - 1),
+                          haptic: true,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            decoration: BoxDecoration(
+                              color: RemahColors.dayFill,
+                              borderRadius: BorderRadius.circular(
+                                RemahSpacing.buttonRadius,
+                              ),
                             ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            'Prev',
-                            style: RemahTypography.bodyStrong.copyWith(
-                              color: RemahColors.text,
+                            alignment: Alignment.center,
+                            child: Text(
+                              'Prev',
+                              style: RemahTypography.bodyStrong.copyWith(
+                                color: RemahColors.text,
+                              ),
                             ),
                           ),
                         ),
                       ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      flex: _step > 0 ? 1 : 2,
+                      child: RemahPrimaryButton(
+                        label: _step < _totalSteps - 1
+                            ? 'Next'
+                            : (_saving ? 'Saving...' : 'Get started'),
+                        onPressed: _saving
+                            ? null
+                            : () {
+                                if (_step < _totalSteps - 1) {
+                                  _goToStep(_step + 1);
+                                } else {
+                                  _submit();
+                                }
+                              },
+                      ),
                     ),
-                    const SizedBox(width: 12),
                   ],
-                  Expanded(
-                    flex: _step > 0 ? 1 : 2,
-                    child: RemahPrimaryButton(
-                      label: _step < _totalSteps - 1
-                          ? 'Next'
-                          : (_saving ? 'Saving...' : 'Get started'),
-                      onPressed: _saving
-                          ? null
-                          : () {
-                              if (_step < _totalSteps - 1) {
-                                _goToStep(_step + 1);
-                              } else {
-                                _submit();
-                              }
-                            },
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  // --- STEP 1: Clean 3-column wheel date picker (Month | Day | Year) ---
+  // --- STEP 1: Clean 3-column wheel date picker ---
 
   Widget _buildDobWheelStep() {
     final yearsCount = _maxYear - _minYear + 1;
@@ -479,15 +474,11 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
     );
   }
 
-  // --- STEP 2: Select Height (carousel vertical ruler + cm/ft toggle + tap to type) ---
+  // --- STEP 2: Select Height (inline editable TextField + cm/ft toggle + uncapped carousel ruler) ---
 
   Widget _buildHeightCarouselStep() {
-    // Carousel value in current unit (cm: 100..240 step 1; ft/in: 40..94 inches step 1)
-    final double minVal = _useFeet ? 40 : _minHeightCm;
-    final double maxVal = _useFeet ? 94 : _maxHeightCm;
-    final double currentVal = _useFeet
-        ? (_heightCm / _cmPerInch).clamp(minVal, maxVal)
-        : _heightCm.clamp(minVal, maxVal);
+    final double currentRulerVal =
+        _useFeet ? (_heightCm / _cmPerInch) : _heightCm;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -505,42 +496,35 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
                     color: RemahColors.text64,
                   ),
                 ),
-                const SizedBox(height: 10),
-                // Tap big number to type exact height
-                RemahTapScale(
-                  onTap: _typeHeight,
-                  haptic: true,
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Text(
-                            _formatHeightDisplay(),
-                            style: RemahTypography.display.copyWith(
-                              fontSize: _useFeet ? 46 : 56,
-                              height: 1.05,
-                              fontWeight: FontWeight.w600,
-                              color: RemahColors.text,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          const Icon(
-                            Icons.edit_rounded,
-                            size: 18,
-                            color: RemahColors.text48,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Tap to type',
-                        style: RemahTypography.caption.copyWith(
-                          color: RemahColors.text48,
-                        ),
-                      ),
-                    ],
+                const SizedBox(height: 8),
+                // Inline editable big number — no popup modal!
+                SizedBox(
+                  width: 170,
+                  child: TextField(
+                    controller: _heightInlineCtrl,
+                    focusNode: _heightFocus,
+                    textAlign: TextAlign.center,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: _onHeightTyped,
+                    style: RemahTypography.display.copyWith(
+                      fontSize: 52,
+                      height: 1.05,
+                      fontWeight: FontWeight.w600,
+                      color: RemahColors.text,
+                    ),
+                    cursorColor: RemahColors.accent,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(vertical: 4),
+                    ),
+                  ),
+                ),
+                Text(
+                  'Tap number to type',
+                  style: RemahTypography.caption.copyWith(
+                    color: RemahColors.text48,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -551,7 +535,11 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
                     selectedIndex: _useFeet ? 1 : 0,
                     onSelect: (i) {
                       HapticFeedback.selectionClick();
-                      setState(() => _useFeet = i == 1);
+                      FocusScope.of(context).unfocus();
+                      setState(() {
+                        _useFeet = i == 1;
+                        _syncHeightController();
+                      });
                     },
                   ),
                 ),
@@ -561,18 +549,17 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
           const SizedBox(width: 14),
           _VerticalCarouselRuler(
             key: ValueKey('height-ruler-$_useFeet'),
-            min: minVal,
-            max: maxVal,
+            min: 1,
             step: 1,
             majorEvery: _useFeet ? 12 : 10,
             mediumEvery: _useFeet ? 6 : 5,
-            value: currentVal,
+            value: currentRulerVal.clamp(1, 999),
             formatMajor: (v) => _useFeet ? "${v.round() ~/ 12}'" : '${v.round()}',
             onChanged: (v) {
+              if (_heightFocus.hasFocus) _heightFocus.unfocus();
               setState(() {
-                _heightCm = _useFeet
-                    ? (v * _cmPerInch).clamp(_minHeightCm, _maxHeightCm)
-                    : v.clamp(_minHeightCm, _maxHeightCm);
+                _heightCm = _useFeet ? v * _cmPerInch : v;
+                _syncHeightController();
               });
             },
           ),
@@ -581,112 +568,109 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
     );
   }
 
-  // --- STEP 3: Select Weight (carousel horizontal ruler + kg/lbs toggle + tap to type + live BMI) ---
+  // --- STEP 3: Select Weight (inline editable TextField + kg/lbs toggle + uncapped carousel ruler) ---
 
   Widget _buildWeightCarouselStep() {
-    final double minVal = _useLbs ? 66 : _minWeightKg;
-    final double maxVal = _useLbs ? 440 : _maxWeightKg;
     final double step = _useLbs ? 1.0 : 0.5;
-    final double currentVal = _useLbs
-        ? (_weightKg * _lbsPerKg).clamp(minVal, maxVal)
-        : _weightKg.clamp(minVal, maxVal);
+    final double currentRulerVal =
+        _useLbs ? (_weightKg * _lbsPerKg) : _weightKg;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            'Select Weight',
-            style: RemahTypography.title.copyWith(
-              fontSize: 18,
-              color: RemahColors.text64,
-            ),
-          ),
-          const SizedBox(height: 10),
-          // Tap big number to type exact weight
-          RemahTapScale(
-            onTap: _typeWeight,
-            haptic: true,
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      _formatWeightDisplay(),
-                      style: RemahTypography.display.copyWith(
-                        fontSize: 58,
-                        height: 1.05,
-                        fontWeight: FontWeight.w600,
-                        color: RemahColors.text,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    const Icon(
-                      Icons.edit_rounded,
-                      size: 18,
-                      color: RemahColors.text48,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Tap to type',
-                  style: RemahTypography.caption.copyWith(
-                    color: RemahColors.text48,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: 140,
-            child: RemahSegmentedControl(
-              options: const ['kg', 'lbs'],
-              selectedIndex: _useLbs ? 1 : 0,
-              onSelect: (i) {
-                HapticFeedback.selectionClick();
-                setState(() => _useLbs = i == 1);
-              },
-            ),
-          ),
-          const SizedBox(height: 28),
-          _HorizontalCarouselRuler(
-            key: ValueKey('weight-ruler-$_useLbs'),
-            min: minVal,
-            max: maxVal,
-            step: step,
-            majorEvery: _useLbs ? 10 : 5,
-            mediumEvery: _useLbs ? 5 : 1,
-            value: currentVal,
-            onChanged: (v) {
-              setState(() {
-                _weightKg = _useLbs
-                    ? (v / _lbsPerKg).clamp(_minWeightKg, _maxWeightKg)
-                    : v.clamp(_minWeightKg, _maxWeightKg);
-              });
-            },
-          ),
-          const SizedBox(height: 20),
-          // Live Kemenkes BMI preview chip
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: BoxDecoration(
-              color: RemahColors.dayFill,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: RemahColors.accent32),
-            ),
-            child: Text(
-              'BMI ${_bmi.toStringAsFixed(1)} · $_kemenkesBmiLabel',
-              style: RemahTypography.label.copyWith(
-                color: RemahColors.text,
-                fontWeight: FontWeight.w600,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              'Select Weight',
+              style: RemahTypography.title.copyWith(
+                fontSize: 18,
+                color: RemahColors.text64,
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 8),
+            // Inline editable big number — no popup modal!
+            SizedBox(
+              width: 200,
+              child: TextField(
+                controller: _weightInlineCtrl,
+                focusNode: _weightFocus,
+                textAlign: TextAlign.center,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                onChanged: _onWeightTyped,
+                style: RemahTypography.display.copyWith(
+                  fontSize: 56,
+                  height: 1.05,
+                  fontWeight: FontWeight.w600,
+                  color: RemahColors.text,
+                ),
+                cursorColor: RemahColors.accent,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(vertical: 4),
+                ),
+              ),
+            ),
+            Text(
+              'Tap number to type',
+              style: RemahTypography.caption.copyWith(
+                color: RemahColors.text48,
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: 140,
+              child: RemahSegmentedControl(
+                options: const ['kg', 'lbs'],
+                selectedIndex: _useLbs ? 1 : 0,
+                onSelect: (i) {
+                  HapticFeedback.selectionClick();
+                  FocusScope.of(context).unfocus();
+                  setState(() {
+                    _useLbs = i == 1;
+                    _syncWeightController();
+                  });
+                },
+              ),
+            ),
+            const SizedBox(height: 26),
+            _HorizontalCarouselRuler(
+              key: ValueKey('weight-ruler-$_useLbs'),
+              min: 1,
+              step: step,
+              majorEvery: _useLbs ? 10 : 5,
+              mediumEvery: _useLbs ? 5 : 1,
+              value: currentRulerVal.clamp(1, 2000),
+              onChanged: (v) {
+                if (_weightFocus.hasFocus) _weightFocus.unfocus();
+                setState(() {
+                  _weightKg = _useLbs ? (v / _lbsPerKg) : v;
+                  _syncWeightController();
+                });
+              },
+            ),
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: RemahColors.dayFill,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: RemahColors.accent32),
+              ),
+              child: Text(
+                'BMI ${_bmi.toStringAsFixed(1)} · $_kemenkesBmiLabel',
+                style: RemahTypography.label.copyWith(
+                  color: RemahColors.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
       ),
     );
   }
@@ -793,12 +777,11 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
   }
 }
 
-/// Vertical carousel ruler: fixed center pointer, numbers & ticks glide past it.
+/// Uncapped vertical carousel ruler: fixed center pointer, ticks scroll smoothly.
 class _VerticalCarouselRuler extends StatefulWidget {
   const _VerticalCarouselRuler({
     super.key,
     required this.min,
-    required this.max,
     required this.step,
     required this.majorEvery,
     required this.mediumEvery,
@@ -808,7 +791,6 @@ class _VerticalCarouselRuler extends StatefulWidget {
   });
 
   final double min;
-  final double max;
   final double step;
   final int majorEvery;
   final int mediumEvery;
@@ -858,8 +840,8 @@ class _VerticalCarouselRulerState extends State<_VerticalCarouselRuler>
   }
 
   void _animateTo(double target, {bool notify = true}) {
-    final clamped = target.clamp(widget.min, widget.max);
-    final snapped = (clamped / widget.step).round() * widget.step;
+    final safe = target < widget.min ? widget.min : target;
+    final snapped = (safe / widget.step).round() * widget.step;
     _animCtrl.stop();
     _anim = Tween<double>(begin: _current, end: snapped).animate(
       CurvedAnimation(parent: _animCtrl, curve: RemahMotion.easeOut),
@@ -870,10 +852,8 @@ class _VerticalCarouselRulerState extends State<_VerticalCarouselRuler>
 
   void _onDragUpdate(DragUpdateDetails d) {
     _animCtrl.stop();
-    // Dragging down pulls larger (upper) numbers down to the center pointer
-    final next =
-        (_current + (d.delta.dy / _pixelsPerStep) * widget.step)
-            .clamp(widget.min, widget.max);
+    final raw = _current + (d.delta.dy / _pixelsPerStep) * widget.step;
+    final next = raw < widget.min ? widget.min : raw;
     setState(() => _current = next);
     final tick = (next / widget.step).round();
     if (tick != _lastTick) {
@@ -892,7 +872,7 @@ class _VerticalCarouselRulerState extends State<_VerticalCarouselRuler>
 
   @override
   Widget build(BuildContext context) {
-    const double height = 320;
+    const double height = 310;
     const double width = 92;
 
     return GestureDetector(
@@ -918,7 +898,6 @@ class _VerticalCarouselRulerState extends State<_VerticalCarouselRuler>
                       painter: _VerticalCarouselPainter(
                         current: _current,
                         min: widget.min,
-                        max: widget.max,
                         step: widget.step,
                         pixelsPerStep: _pixelsPerStep,
                         majorEvery: widget.majorEvery,
@@ -926,7 +905,6 @@ class _VerticalCarouselRulerState extends State<_VerticalCarouselRuler>
                         formatMajor: widget.formatMajor,
                       ),
                     ),
-                    // Fixed center gold indicator line
                     Align(
                       alignment: Alignment.center,
                       child: Container(
@@ -939,7 +917,6 @@ class _VerticalCarouselRulerState extends State<_VerticalCarouselRuler>
                 ),
               ),
             ),
-            // Fixed center pointer triangle on the right edge
             Positioned(
               left: width - 6,
               top: height / 2 - 14,
@@ -960,7 +937,6 @@ class _VerticalCarouselPainter extends CustomPainter {
   const _VerticalCarouselPainter({
     required this.current,
     required this.min,
-    required this.max,
     required this.step,
     required this.pixelsPerStep,
     required this.majorEvery,
@@ -970,7 +946,6 @@ class _VerticalCarouselPainter extends CustomPainter {
 
   final double current;
   final double min;
-  final double max;
   final double step;
   final double pixelsPerStep;
   final int majorEvery;
@@ -983,14 +958,12 @@ class _VerticalCarouselPainter extends CustomPainter {
     final visibleHalfSteps = (size.height / 2 / pixelsPerStep).ceil() + 2;
     final centerStep = (current / step).round();
     final minStep = (min / step).round();
-    final maxStep = (max / step).round();
 
     for (var s = centerStep - visibleHalfSteps;
         s <= centerStep + visibleHalfSteps;
         s++) {
-      if (s < minStep || s > maxStep) continue;
+      if (s < minStep) continue;
       final val = s * step;
-      // Larger values sit above center, smaller below
       final y = centerY - ((val - current) / step) * pixelsPerStep;
       if (y < -12 || y > size.height + 12) continue;
 
@@ -1030,15 +1003,14 @@ class _VerticalCarouselPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _VerticalCarouselPainter old) =>
-      old.current != current || old.min != min || old.max != max;
+      old.current != current || old.min != min;
 }
 
-/// Horizontal carousel ruler: fixed center pointer, numbers & ticks glide past it.
+/// Uncapped horizontal carousel ruler: fixed center pointer, ticks scroll smoothly.
 class _HorizontalCarouselRuler extends StatefulWidget {
   const _HorizontalCarouselRuler({
     super.key,
     required this.min,
-    required this.max,
     required this.step,
     required this.majorEvery,
     required this.mediumEvery,
@@ -1047,7 +1019,6 @@ class _HorizontalCarouselRuler extends StatefulWidget {
   });
 
   final double min;
-  final double max;
   final double step;
   final int majorEvery;
   final int mediumEvery;
@@ -1097,8 +1068,8 @@ class _HorizontalCarouselRulerState extends State<_HorizontalCarouselRuler>
   }
 
   void _animateTo(double target, {bool notify = true}) {
-    final clamped = target.clamp(widget.min, widget.max);
-    final snapped = (clamped / widget.step).round() * widget.step;
+    final safe = target < widget.min ? widget.min : target;
+    final snapped = (safe / widget.step).round() * widget.step;
     _animCtrl.stop();
     _anim = Tween<double>(begin: _current, end: snapped).animate(
       CurvedAnimation(parent: _animCtrl, curve: RemahMotion.easeOut),
@@ -1109,10 +1080,8 @@ class _HorizontalCarouselRulerState extends State<_HorizontalCarouselRuler>
 
   void _onDragUpdate(DragUpdateDetails d) {
     _animCtrl.stop();
-    // Dragging left pulls larger (right) numbers into the center pointer
-    final next =
-        (_current - (d.delta.dx / _pixelsPerStep) * widget.step)
-            .clamp(widget.min, widget.max);
+    final raw = _current - (d.delta.dx / _pixelsPerStep) * widget.step;
+    final next = raw < widget.min ? widget.min : raw;
     setState(() => _current = next);
     final tick = (next / widget.step).round();
     if (tick != _lastTick) {
@@ -1156,14 +1125,12 @@ class _HorizontalCarouselRulerState extends State<_HorizontalCarouselRuler>
                       painter: _HorizontalCarouselPainter(
                         current: _current,
                         min: widget.min,
-                        max: widget.max,
                         step: widget.step,
                         pixelsPerStep: _pixelsPerStep,
                         majorEvery: widget.majorEvery,
                         mediumEvery: widget.mediumEvery,
                       ),
                     ),
-                    // Fixed center gold indicator line
                     Align(
                       alignment: Alignment.center,
                       child: Container(
@@ -1176,7 +1143,6 @@ class _HorizontalCarouselRulerState extends State<_HorizontalCarouselRuler>
                 ),
               ),
             ),
-            // Fixed center pointer triangle below the ruler
             Positioned(
               top: height - 8,
               child: const Icon(
@@ -1196,7 +1162,6 @@ class _HorizontalCarouselPainter extends CustomPainter {
   const _HorizontalCarouselPainter({
     required this.current,
     required this.min,
-    required this.max,
     required this.step,
     required this.pixelsPerStep,
     required this.majorEvery,
@@ -1205,7 +1170,6 @@ class _HorizontalCarouselPainter extends CustomPainter {
 
   final double current;
   final double min;
-  final double max;
   final double step;
   final double pixelsPerStep;
   final int majorEvery;
@@ -1217,14 +1181,13 @@ class _HorizontalCarouselPainter extends CustomPainter {
     final visibleHalfSteps = (size.width / 2 / pixelsPerStep).ceil() + 2;
     final centerStep = (current / step).round();
     final minStep = (min / step).round();
-    final maxStep = (max / step).round();
     final majorStepInterval = (majorEvery / step).round();
     final mediumStepInterval = (mediumEvery / step).round();
 
     for (var s = centerStep - visibleHalfSteps;
         s <= centerStep + visibleHalfSteps;
         s++) {
-      if (s < minStep || s > maxStep) continue;
+      if (s < minStep) continue;
       final val = s * step;
       final x = centerX + ((val - current) / step) * pixelsPerStep;
       if (x < -20 || x > size.width + 20) continue;
@@ -1265,190 +1228,5 @@ class _HorizontalCarouselPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _HorizontalCarouselPainter old) =>
-      old.current != current || old.min != min || old.max != max;
-}
-
-/// Crash-safe StatefulWidget dialog for typing a single decimal value (cm, kg, lbs).
-class _SingleNumberDialog extends StatefulWidget {
-  const _SingleNumberDialog({
-    required this.title,
-    required this.suffix,
-    required this.initialValue,
-    required this.min,
-    required this.max,
-  });
-
-  final String title;
-  final String suffix;
-  final double initialValue;
-  final double min;
-  final double max;
-
-  @override
-  State<_SingleNumberDialog> createState() => _SingleNumberDialogState();
-}
-
-class _SingleNumberDialogState extends State<_SingleNumberDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.initialValue == widget.initialValue.roundToDouble()
-        ? widget.initialValue.round().toString()
-        : widget.initialValue.toStringAsFixed(1),
-  );
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final v = double.tryParse(_controller.text.trim().replaceAll(',', '.'));
-    if (v == null || v < widget.min || v > widget.max) {
-      setState(() {
-        _error =
-            'Enter between ${widget.min.round()} and ${widget.max.round()} ${widget.suffix}';
-      });
-      return;
-    }
-    Navigator.of(context).pop(v);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: RemahColors.surface,
-      title: Text(
-        widget.title,
-        style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
-      ),
-      content: TextField(
-        controller: _controller,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        autofocus: true,
-        onSubmitted: (_) => _submit(),
-        style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
-        cursorColor: RemahColors.accent,
-        decoration: InputDecoration(
-          suffixText: widget.suffix,
-          suffixStyle: RemahTypography.label,
-          errorText: _error,
-          errorStyle:
-              RemahTypography.caption.copyWith(color: RemahColors.accent),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel', style: RemahTypography.label),
-        ),
-        TextButton(
-          onPressed: _submit,
-          child: Text(
-            'Done',
-            style:
-                RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Crash-safe StatefulWidget dialog for typing height in Feet & Inches.
-class _FeetInchesDialog extends StatefulWidget {
-  const _FeetInchesDialog({
-    required this.initialFeet,
-    required this.initialInches,
-  });
-
-  final int initialFeet;
-  final int initialInches;
-
-  @override
-  State<_FeetInchesDialog> createState() => _FeetInchesDialogState();
-}
-
-class _FeetInchesDialogState extends State<_FeetInchesDialog> {
-  late final TextEditingController _ftC =
-      TextEditingController(text: widget.initialFeet.toString());
-  late final TextEditingController _inC =
-      TextEditingController(text: widget.initialInches.toString());
-
-  @override
-  void dispose() {
-    _ftC.dispose();
-    _inC.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final ft = int.tryParse(_ftC.text.trim()) ?? 0;
-    final inches = int.tryParse(_inC.text.trim()) ?? 0;
-    final totalInches = ft * 12 + inches;
-    if (totalInches >= 40 && totalInches <= 94) {
-      Navigator.of(context).pop(totalInches * 2.54);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: RemahColors.surface,
-      title: Text(
-        'Enter height',
-        style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
-      ),
-      content: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _ftC,
-              keyboardType: TextInputType.number,
-              autofocus: true,
-              style:
-                  RemahTypography.body.copyWith(color: RemahColors.onSurface),
-              cursorColor: RemahColors.accent,
-              decoration: const InputDecoration(
-                labelText: 'Feet',
-                labelStyle: RemahTypography.caption,
-                suffixText: 'ft',
-                suffixStyle: RemahTypography.label,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: _inC,
-              keyboardType: TextInputType.number,
-              style:
-                  RemahTypography.body.copyWith(color: RemahColors.onSurface),
-              cursorColor: RemahColors.accent,
-              decoration: const InputDecoration(
-                labelText: 'Inches',
-                labelStyle: RemahTypography.caption,
-                suffixText: 'in',
-                suffixStyle: RemahTypography.label,
-              ),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel', style: RemahTypography.label),
-        ),
-        TextButton(
-          onPressed: _submit,
-          child: Text(
-            'Done',
-            style:
-                RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
-          ),
-        ),
-      ],
-    );
-  }
+      old.current != current || old.min != min;
 }

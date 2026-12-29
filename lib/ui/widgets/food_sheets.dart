@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
@@ -343,12 +344,245 @@ class _AmountSheetBodyState extends State<_AmountSheetBody> {
   }
 }
 
-/// Sheet when a food isn't found locally yet: save as Pending Lookup or add manually.
+/// Sheet for reviewing & editing an online lookup result (Open Food Facts or Gemini AI)
+/// before saving to the diary (and local library if enabled).
+Future<PendingFoodDraft?> showReviewRemoteFoodSheet(
+  BuildContext context, {
+  required VertigoRepository repo,
+  required RemoteFoodResult result,
+  double? initialGrams,
+}) {
+  return showModalBottomSheet<PendingFoodDraft>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) => _ReviewRemoteFoodBody(
+      repo: repo,
+      result: result,
+      initialGrams: initialGrams,
+    ),
+  );
+}
+
+class _ReviewRemoteFoodBody extends StatefulWidget {
+  const _ReviewRemoteFoodBody({
+    required this.repo,
+    required this.result,
+    this.initialGrams,
+  });
+
+  final VertigoRepository repo;
+  final RemoteFoodResult result;
+  final double? initialGrams;
+
+  @override
+  State<_ReviewRemoteFoodBody> createState() => _ReviewRemoteFoodBodyState();
+}
+
+class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
+  late final TextEditingController _nameC =
+      TextEditingController(text: widget.result.name);
+  late final TextEditingController _gramsC = TextEditingController(
+    text: (widget.initialGrams ?? widget.result.defaultPortionGrams ?? 100)
+        .round()
+        .toString(),
+  );
+  late final TextEditingController _kcalC = TextEditingController(
+    text: widget.result.kcalPer100g?.round().toString() ?? '',
+  );
+  late final TextEditingController _carbsC = TextEditingController(
+    text: widget.result.carbsPer100g?.toStringAsFixed(1) ?? '',
+  );
+  late final TextEditingController _proteinC = TextEditingController(
+    text: widget.result.proteinPer100g?.toStringAsFixed(1) ?? '',
+  );
+  late final TextEditingController _fatC = TextEditingController(
+    text: widget.result.fatPer100g?.toStringAsFixed(1) ?? '',
+  );
+  late final TextEditingController _noteC =
+      TextEditingController(text: widget.result.benefitNote ?? '');
+
+  @override
+  void dispose() {
+    _nameC.dispose();
+    _gramsC.dispose();
+    _kcalC.dispose();
+    _carbsC.dispose();
+    _proteinC.dispose();
+    _fatC.dispose();
+    _noteC.dispose();
+    super.dispose();
+  }
+
+  double? _opt(TextEditingController c) {
+    final t = c.text.trim().replaceAll(',', '.');
+    return t.isEmpty ? null : double.tryParse(t);
+  }
+
+  Future<void> _confirm() async {
+    final name = _nameC.text.trim();
+    if (name.isEmpty) return;
+    final grams = _opt(_gramsC) ?? 100;
+    final kcal100 = _opt(_kcalC);
+    final carbs100 = _opt(_carbsC);
+    final protein100 = _opt(_proteinC);
+    final fat100 = _opt(_fatC);
+    final note = _noteC.text.trim().isEmpty ? null : _noteC.text.trim();
+
+    final settings = await widget.repo.db.getSettings();
+    int? savedFoodId;
+    if (settings.saveFoodsLocally) {
+      savedFoodId = await widget.repo.saveCustomFood(
+        name: name,
+        kcalPer100g: kcal100,
+        carbsPer100g: carbs100,
+        proteinPer100g: protein100,
+        fatPer100g: fat100,
+        fiberPer100g: widget.result.fiberPer100g,
+        sugarPer100g: widget.result.sugarPer100g,
+        sodiumMgPer100g: widget.result.sodiumMgPer100g,
+        vitaminsJson: widget.result.vitaminsJson,
+        mineralsJson: widget.result.mineralsJson,
+        benefitNote: note,
+        source: widget.result.source,
+        sourceId: widget.result.sourceId,
+        isAiEstimate: widget.result.isAiEstimate,
+        defaultPortionLabel: widget.result.defaultPortionLabel,
+        defaultPortionGrams: widget.result.defaultPortionGrams,
+      );
+    }
+
+    final f = grams / 100.0;
+    if (!mounted) return;
+    Navigator.of(context).pop(
+      PendingFoodDraft(
+        foodId: savedFoodId,
+        name: name,
+        portionLabel: widget.result.defaultPortionLabel,
+        grams: grams,
+        kcal: kcal100 != null ? kcal100 * f : null,
+        carbs: carbs100 != null ? carbs100 * f : null,
+        protein: protein100 != null ? protein100 * f : null,
+        fat: fat100 != null ? fat100 * f : null,
+        fiber: widget.result.fiberPer100g != null
+            ? widget.result.fiberPer100g! * f
+            : null,
+        sugar: widget.result.sugarPer100g != null
+            ? widget.result.sugarPer100g! * f
+            : null,
+        sodiumMg: widget.result.sodiumMgPer100g != null
+            ? widget.result.sodiumMgPer100g! * f
+            : null,
+        vitaminsJson: widget.result.vitaminsJson,
+        mineralsJson: widget.result.mineralsJson,
+        source: widget.result.source,
+        isAiEstimate: widget.result.isAiEstimate,
+      ),
+    );
+  }
+
+  Widget _field(String label, TextEditingController c, {bool isText = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: RemahColors.onSurface10,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: TextField(
+        controller: c,
+        keyboardType: isText
+            ? TextInputType.text
+            : const TextInputType.numberWithOptions(decimal: true),
+        style: RemahTypography.bodyStrong,
+        cursorColor: RemahColors.accent,
+        decoration: InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          labelText: label,
+          labelStyle: RemahTypography.caption,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final badge =
+        widget.result.isAiEstimate ? 'AI estimate' : 'Open Food Facts';
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        20,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Review before saving',
+                    style: RemahTypography.title.copyWith(
+                      color: RemahColors.onSurface,
+                    ),
+                  ),
+                ),
+                RemahNutrientChip(
+                  label: badge,
+                  highlighted: widget.result.isAiEstimate,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Check and adjust any numbers (per 100 g) before adding to your Diary.',
+              style: RemahTypography.caption,
+            ),
+            const SizedBox(height: 12),
+            _field('Food name', _nameC, isText: true),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: _field('Grams eaten', _gramsC)),
+                const SizedBox(width: 8),
+                Expanded(child: _field('kcal / 100g', _kcalC)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: _field('Carbs / 100g', _carbsC)),
+                const SizedBox(width: 8),
+                Expanded(child: _field('Protein / 100g', _proteinC)),
+                const SizedBox(width: 8),
+                Expanded(child: _field('Fat / 100g', _fatC)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _field('Benefit note', _noteC, isText: true),
+            const SizedBox(height: 16),
+            RemahPrimaryButton(
+              label: 'Confirm & add to Diary',
+              onPressed: _confirm,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Sheet when a food isn't found locally yet (or online lookup failed):
+/// offers Retry, Enter manually, or Save as Pending lookup.
 Future<PendingFoodDraft?> showUnknownFoodSheet(
   BuildContext context, {
   required VertigoRepository repo,
   required String query,
   double? parsedGrams,
+  String? errorMessage,
 }) {
   return showModalBottomSheet<PendingFoodDraft>(
     context: context,
@@ -357,6 +591,7 @@ Future<PendingFoodDraft?> showUnknownFoodSheet(
       repo: repo,
       query: query,
       parsedGrams: parsedGrams,
+      errorMessage: errorMessage,
     ),
   );
 }
@@ -366,11 +601,13 @@ class _UnknownFoodBody extends StatefulWidget {
     required this.repo,
     required this.query,
     this.parsedGrams,
+    this.errorMessage,
   });
 
   final VertigoRepository repo;
   final String query;
   final double? parsedGrams;
+  final String? errorMessage;
 
   @override
   State<_UnknownFoodBody> createState() => _UnknownFoodBodyState();
@@ -463,7 +700,8 @@ class _UnknownFoodBodyState extends State<_UnknownFoodBody> {
             const SizedBox(height: 6),
             if (!_manualMode) ...[
               Text(
-                '"${widget.query}" isn\'t saved on this phone yet. Online lookup & Gemini arrive in Phase 3 — for now you can enter it manually or save as Pending lookup.',
+                widget.errorMessage ??
+                    '"${widget.query}" was not found. You can enter it manually or save it as Pending lookup.',
                 style: RemahTypography.label,
               ),
               const SizedBox(height: 16),

@@ -230,7 +230,13 @@ class VertigoRepository {
     double? fatPer100g,
     double? fiberPer100g,
     double? sugarPer100g,
+    double? sodiumMgPer100g,
+    String? vitaminsJson,
+    String? mineralsJson,
     String? benefitNote,
+    String source = 'user',
+    String? sourceId,
+    bool isAiEstimate = false,
     String? defaultPortionLabel,
     double? defaultPortionGrams,
   }) async {
@@ -246,6 +252,9 @@ class VertigoRepository {
           fatPer100g: Value(fatPer100g),
           fiberPer100g: Value(fiberPer100g),
           sugarPer100g: Value(sugarPer100g),
+          sodiumMgPer100g: sodiumMgPer100g != null
+              ? Value(sodiumMgPer100g)
+              : const Value.absent(),
           benefitNote: Value(benefitNote),
           updatedAt: Value(DateTime.now()),
         ),
@@ -261,8 +270,13 @@ class VertigoRepository {
               fatPer100g: Value(fatPer100g),
               fiberPer100g: Value(fiberPer100g),
               sugarPer100g: Value(sugarPer100g),
+              sodiumMgPer100g: Value(sodiumMgPer100g),
+              vitaminsJson: Value(vitaminsJson),
+              mineralsJson: Value(mineralsJson),
               benefitNote: Value(benefitNote),
-              source: const Value('user'),
+              source: Value(source),
+              sourceId: Value(sourceId),
+              isAiEstimate: Value(isAiEstimate),
               isSavedToLibrary: Value(settings.saveFoodsLocally),
             ),
           );
@@ -282,6 +296,49 @@ class VertigoRepository {
     }
     await db.syncFoodFts(id);
     return id;
+  }
+
+  Future<void> resolvePendingEntryItem({
+    required EntryItem pendingItem,
+    required PendingFoodDraft resolved,
+  }) async {
+    await (db.update(db.entryItems)..where((t) => t.id.equals(pendingItem.id)))
+        .write(
+      EntryItemsCompanion(
+        foodId: Value(resolved.foodId),
+        name: Value(resolved.name),
+        portionLabel: Value(resolved.portionLabel),
+        grams: Value(resolved.grams),
+        kcal: Value(resolved.kcal),
+        protein: Value(resolved.protein),
+        carbs: Value(resolved.carbs),
+        fat: Value(resolved.fat),
+        fiber: Value(resolved.fiber),
+        sugar: Value(resolved.sugar),
+        sodiumMg: Value(resolved.sodiumMg),
+        vitaminsJson: Value(resolved.vitaminsJson),
+        mineralsJson: Value(resolved.mineralsJson),
+        source: Value(resolved.source),
+        isAiEstimate: Value(resolved.isAiEstimate),
+        itemStatus: const Value('ready'),
+      ),
+    );
+
+    // Check if any pending items remain in this entry
+    final remainingPending = await (db.select(db.entryItems)
+          ..where((t) =>
+              t.entryId.equals(pendingItem.entryId) &
+              t.itemStatus.equals('pending')))
+        .get();
+    await (db.update(db.entries)
+          ..where((t) => t.id.equals(pendingItem.entryId)))
+        .write(
+      EntriesCompanion(
+        status: Value(remainingPending.isEmpty ? 'ready' : 'pending'),
+        isAiEstimate: Value(resolved.isAiEstimate),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
   }
 
   Future<void> deleteFood(int foodId) async {
