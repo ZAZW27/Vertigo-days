@@ -263,8 +263,28 @@ class _RemahDateWheelState extends State<RemahDateWheel>
 
   @override
   Widget build(BuildContext context) {
-    final t = widget.collapseProgress.clamp(0.0, 1.0);
-    final curvedT = Curves.easeInOutCubic.transform(t);
+    final targetT = widget.collapseProgress.clamp(0.0, 1.0);
+    final currentHeight = lerpDouble(
+      RemahDateWheel.expandedHeight,
+      RemahDateWheel.collapsedHeight,
+      targetT,
+    )!;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: targetT),
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      builder: (context, smoothT, _) =>
+          _buildContent(context, t: smoothT, currentHeight: currentHeight),
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context, {
+    required double t,
+    required double currentHeight,
+  }) {
+    final curvedT = t;
     final activeOffset = _wheelPos.round();
     final activeDate = _dateForOffset(activeOffset);
     final monthYear = '${S.monthShort(activeDate.month)} ${activeDate.year}';
@@ -279,12 +299,6 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     const double centerX = 24;
     const double centerY = 32;
     const double radius = 114;
-
-    final currentHeight = lerpDouble(
-      RemahDateWheel.expandedHeight,
-      RemahDateWheel.collapsedHeight,
-      t,
-    )!;
 
     // Fade out wheel descriptions early (gone by t == 0.4)
     final summaryFade = (1.0 - t * 2.5).clamp(0.0, 1.0);

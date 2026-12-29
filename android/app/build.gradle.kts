@@ -33,9 +33,8 @@ android {
 
     packaging {
         jniLibs {
-            // Keep native .so libraries uncompressed so Android mmaps them directly
-            // without duplicating ~20 MB onto internal storage after installation.
-            useLegacyPackaging = false
+            // Compress native .so libraries inside the APK for ~10 MB download size.
+            useLegacyPackaging = true
         }
     }
 
