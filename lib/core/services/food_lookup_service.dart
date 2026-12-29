@@ -62,19 +62,27 @@ class RemoteFoodResult {
 }
 
 /// Online food lookup service:
-///   1. Open Food Facts (free, no API key required)
-///   2. Google Gemini fallback (user's own API key from Settings, structured JSON)
+///   1. Open Food Facts (free, no API key required; strict token matching to avoid false hits)
+///   2. Google Gemini fallback (auto-supports both AI Studio `AIza...` and Vertex Express `AQ....` keys)
 class FoodLookupService {
   FoodLookupService({http.Client? client}) : _client = client ?? http.Client();
 
   final http.Client _client;
+
+  static const List<String> _fallbackModels = [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
+    'gemini-3-flash-preview',
+    'gemini-3.5-flash',
+  ];
 
   Future<RemoteFoodResult> lookupOnline({
     required String query,
     required String? geminiApiKey,
     required String geminiModel,
   }) async {
-    // 1. Try Open Food Facts first (free, zero AI tokens)
+    // 1. Try Open Food Facts first (free, zero AI tokens, strict name match)
     try {
       final off = await searchOpenFoodFacts(query);
       if (off != null) return off;
@@ -97,13 +105,26 @@ class FoodLookupService {
     );
   }
 
+  /// Checks that every significant word in the user's query appears in the product name,
+  /// preventing loose false matches like "ikan bilis" -> "Perencah Ikan Bakar".
+  static bool matchesProductName(String query, String productName) {
+    final normalizedName = productName.toLowerCase();
+    final tokens = query
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.length >= 2)
+        .toList();
+    if (tokens.isEmpty) return false;
+    return tokens.every(normalizedName.contains);
+  }
+
   Future<RemoteFoodResult?> searchOpenFoodFacts(String query) async {
     final uri = Uri.https('world.openfoodfacts.org', '/cgi/search.pl', {
       'search_terms': query,
       'search_simple': '1',
       'action': 'process',
       'json': '1',
-      'page_size': '5',
+      'page_size': '8',
       'fields': 'code,product_name,nutriments,serving_size',
     });
 
@@ -112,7 +133,7 @@ class FoodLookupService {
       response = await _client.get(
         uri,
         headers: {'User-Agent': 'VertigoAndroid/1.0 (personal calorie tracker)'},
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 6));
     } on SocketException {
       throw const FoodLookupException(
         LookupFailureKind.offline,
@@ -134,6 +155,7 @@ class FoodLookupService {
       final name = (raw['product_name'] ?? '').toString().trim();
       final nutriments = raw['nutriments'];
       if (name.isEmpty || nutriments is! Map) continue;
+      if (!matchesProductName(query, name)) continue;
 
       final kcal = _numOrNull(nutriments['energy-kcal_100g']);
       final carbs = _numOrNull(nutriments['carbohydrates_100g']);
@@ -162,17 +184,38 @@ class FoodLookupService {
     return null;
   }
 
+  /// Builds the right Gemini REST endpoint for either:
+  /// - Vertex AI Express Mode keys (`AQ....`) -> aiplatform.googleapis.com
+  /// - Google AI Studio keys (`AIza...`) -> generativelanguage.googleapis.com
+  static Uri buildGeminiUri({required String apiKey, required String model}) {
+    final trimmedKey = apiKey.trim();
+    final safeModel = model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
+    if (trimmedKey.startsWith('AQ.')) {
+      return Uri.https(
+        'aiplatform.googleapis.com',
+        '/v1/publishers/google/models/$safeModel:generateContent',
+      );
+    }
+    return Uri.https(
+      'generativelanguage.googleapis.com',
+      '/v1beta/models/$safeModel:generateContent',
+    );
+  }
+
   Future<RemoteFoodResult> lookupWithGemini({
     required String query,
     required String apiKey,
     required String model,
   }) async {
-    final safeModel = model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
-    final uri = Uri.https(
-      'generativelanguage.googleapis.com',
-      '/v1beta/models/$safeModel:generateContent',
-      {'key': apiKey.trim()},
-    );
+    final trimmedKey = apiKey.trim();
+    final primaryModel =
+        model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
+
+    // Try configured model first; if HTTP 404 (retired/unknown model), try fallback IDs
+    final modelsToTry = <String>[
+      primaryModel,
+      ..._fallbackModels.where((m) => m != primaryModel),
+    ];
 
     final prompt = '''
 Estimate nutrition per 100g for the food: "$query" (Indonesian or international dish).
@@ -194,61 +237,94 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
 }
 ''';
 
-    http.Response response;
-    try {
-      response = await _client
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'contents': [
-                {
-                  'parts': [
-                    {'text': prompt},
-                  ],
-                },
-              ],
-              'generationConfig': {
-                'responseMimeType': 'application/json',
-                'temperature': 0.2,
-              },
-            }),
-          )
-          .timeout(const Duration(seconds: 18));
-    } on SocketException {
-      throw const FoodLookupException(
-        LookupFailureKind.offline,
-        'No internet connection. Saved text is kept — retry when online or save as Pending lookup.',
-      );
-    } on TimeoutException {
-      throw const FoodLookupException(
-        LookupFailureKind.offline,
-        'Request timed out. Check your connection and retry.',
-      );
-    }
+    final requestBody = jsonEncode({
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {'text': prompt},
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'temperature': 0.2,
+      },
+    });
 
-    if (response.statusCode == 400 ||
-        response.statusCode == 401 ||
-        response.statusCode == 403) {
-      throw const FoodLookupException(
-        LookupFailureKind.invalidApiKey,
-        'Gemini rejected your API key or model name. Check Settings → Gemini AI.',
-      );
-    }
-    if (response.statusCode == 429) {
-      throw const FoodLookupException(
-        LookupFailureKind.quotaExceeded,
-        'Gemini free-tier quota limit reached. Wait a moment and retry, or enter manually.',
-      );
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    String? lastErrorDetail;
+
+    for (final candidateModel in modelsToTry) {
+      final uri = buildGeminiUri(apiKey: trimmedKey, model: candidateModel);
+      http.Response response;
+      try {
+        response = await _client
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': trimmedKey,
+              },
+              body: requestBody,
+            )
+            .timeout(const Duration(seconds: 18));
+      } on SocketException {
+        throw const FoodLookupException(
+          LookupFailureKind.offline,
+          'No internet connection. Your text is kept — retry when online or save as Pending lookup.',
+        );
+      } on TimeoutException {
+        throw const FoodLookupException(
+          LookupFailureKind.offline,
+          'Request timed out. Check your connection and retry.',
+        );
+      }
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return parseGeminiNutritionResponse(response.body, fallbackName: query);
+      }
+
+      lastErrorDetail = _extractApiErrorMessage(response.body);
+
+      if (response.statusCode == 404) {
+        // Model name not found on this endpoint — try next fallback model
+        continue;
+      }
+      if (response.statusCode == 400 ||
+          response.statusCode == 401 ||
+          response.statusCode == 403) {
+        throw FoodLookupException(
+          LookupFailureKind.invalidApiKey,
+          'Gemini rejected your API key (${response.statusCode}): ${lastErrorDetail ?? 'Check Settings → Gemini AI.'}',
+        );
+      }
+      if (response.statusCode == 429) {
+        throw const FoodLookupException(
+          LookupFailureKind.quotaExceeded,
+          'Gemini free-tier quota limit reached. Wait a moment and retry, or enter manually.',
+        );
+      }
       throw FoodLookupException(
         LookupFailureKind.invalidResponse,
-        'Gemini returned HTTP ${response.statusCode}.',
+        'Gemini returned HTTP ${response.statusCode}${lastErrorDetail != null ? ': $lastErrorDetail' : '.'}',
       );
     }
 
-    return parseGeminiNutritionResponse(response.body, fallbackName: query);
+    throw FoodLookupException(
+      LookupFailureKind.notFound,
+      'Gemini model "$primaryModel" returned 404${lastErrorDetail != null ? ': $lastErrorDetail' : ''}. Update the model name in Settings → Gemini AI.',
+    );
+  }
+
+  static String? _extractApiErrorMessage(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['error'] is Map) {
+        final msg = decoded['error']['message'];
+        if (msg is String && msg.trim().isNotEmpty) return msg.trim();
+      }
+    } catch (_) {}
+    return null;
   }
 
   /// Exposed for unit testing structured JSON parsing & validation.

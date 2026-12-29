@@ -101,6 +101,30 @@ void main() {
     expect(result.fiberPer100g, isNull);
     expect(result.sugarPer100g, isNull);
     expect(result.defaultPortionGrams, 300);
+
+    // Strict Open Food Facts matching & AQ/AIza endpoint routing
+    expect(
+      FoodLookupService.matchesProductName('ikan bilis', 'Perencah Ikan Bakar'),
+      isFalse,
+    );
+    expect(
+      FoodLookupService.matchesProductName('oreo', 'OREO ORIGINAL'),
+      isTrue,
+    );
+    expect(
+      FoodLookupService.buildGeminiUri(
+        apiKey: 'AQ.Abc123',
+        model: 'gemini-2.5-flash',
+      ).host,
+      'aiplatform.googleapis.com',
+    );
+    expect(
+      FoodLookupService.buildGeminiUri(
+        apiKey: 'AIzaSyTest',
+        model: 'gemini-2.5-flash',
+      ).host,
+      'generativelanguage.googleapis.com',
+    );
   });
 
   test('Pending lookup items are excluded from totals until resolved',
