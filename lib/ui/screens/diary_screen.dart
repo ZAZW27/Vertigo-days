@@ -10,6 +10,7 @@ import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/screens/sub_screens.dart';
+import 'package:remah/ui/widgets/exercise_picker_sheet.dart';
 import 'package:remah/ui/widgets/food_sheets.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 import 'package:remah/ui/widgets/remah_date_wheel.dart';
@@ -553,6 +554,23 @@ class _DiaryScreenState extends State<DiaryScreen> {
     }
   }
 
+  Future<void> _openExercisePicker() async {
+    final latestWeight = await _repo.getLatestWeight();
+    final bodyKg = latestWeight?.weightKg ?? 70.0;
+    if (!mounted) return;
+    final picked = await showExercisePickerSheet(
+      context,
+      bodyWeightKg: bodyKg,
+    );
+    if (picked == null || picked.items.isEmpty) return;
+    await _repo.createExerciseEntry(
+      entryDate: _dateKey,
+      rawText: picked.rawText,
+      exercises: picked.items,
+    );
+    await _loadAll();
+  }
+
   Future<void> _deleteEntry(int entryId) async {
     await _repo.deleteEntry(entryId);
     await _loadAll();
@@ -611,20 +629,38 @@ class _DiaryScreenState extends State<DiaryScreen> {
           onOpenCalendar: _pickDate,
           daySummaries: _daySummaries,
           overGoalDates: _overGoalDates,
-          trailing: RemahTapScale(
-            onTap: () {
-              Navigator.of(context).push(
-                RemahPageRoute(builder: (_) => SummaryScreen(db: widget.db)),
-              );
-            },
-            haptic: true,
-            child: const Padding(
-              padding: EdgeInsets.all(8),
-              child: Icon(
-                Icons.bar_chart_rounded,
-                color: RemahColors.text,
+          trailing: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RemahTapScale(
+                onTap: () {
+                  Navigator.of(context).push(
+                    RemahPageRoute(builder: (_) => SummaryScreen(db: widget.db)),
+                  );
+                },
+                haptic: true,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(
+                    Icons.bar_chart_rounded,
+                    color: RemahColors.text,
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(height: 2),
+              RemahTapScale(
+                onTap: _openExercisePicker,
+                haptic: true,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: ExerciseGlyph(
+                    kind: ExerciseIconKind.barbell,
+                    color: RemahColors.text,
+                    size: 22,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(
