@@ -27,7 +27,7 @@ abstract final class FoodInputParser {
   );
 
   static final RegExp _gramsRegex = RegExp(
-    r'(\d+(?:[.,]\d+)?)\s*(?:g|gr|gram|grams|ml)\b',
+    r'(\d+(?:[.,]\d+)?)\s*(?:g|gr|gram|grams|ml|mililiter|milliliter|milliliters|liter|litre)\b',
     caseSensitive: false,
   );
 
@@ -62,7 +62,14 @@ abstract final class FoodInputParser {
 
     final gramsMatch = _gramsRegex.firstMatch(working);
     if (gramsMatch != null) {
-      grams = double.tryParse(gramsMatch.group(1)!.replaceAll(',', '.'));
+      final rawNum =
+          double.tryParse(gramsMatch.group(1)!.replaceAll(',', '.'));
+      final fullUnit = gramsMatch.group(0)!.toLowerCase();
+      final isLiter =
+          (fullUnit.contains('liter') || fullUnit.contains('litre')) &&
+              !fullUnit.contains('mili') &&
+              !fullUnit.contains('milli');
+      grams = rawNum != null ? (isLiter ? rawNum * 1000.0 : rawNum) : null;
       working = working.replaceRange(gramsMatch.start, gramsMatch.end, ' ');
     } else {
       final portionMatch = _portionRegex.firstMatch(working);
