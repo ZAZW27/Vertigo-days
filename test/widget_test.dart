@@ -57,9 +57,13 @@ void main() {
     await seedStarterFoodsIfEmpty(db);
     final repo = VertigoRepository(db);
 
-    // Offline FTS5 prefix search
+    // Offline FTS5 prefix search (including FTS5 reserved operators safely)
     final matches = await repo.searchFoods('nasi gor');
     expect(matches.length, greaterThanOrEqualTo(3));
+    expect(() => repo.searchFoods('bread OR rice'), returnsNormally);
+    expect(() => repo.searchFoods('NOT milk AND NEAR'), returnsNormally);
+    await repo.searchFoods('bread OR rice');
+    await repo.searchFoods('NOT milk AND NEAR');
 
     // Vague food detection
     final variants = await repo.findVariantsForVagueQuery('nasi goreng');
@@ -159,6 +163,12 @@ void main() {
     expect(AiConfig.detectProvider('xai-abc123'), AiProviderKind.xai);
     expect(AiConfig.detectProvider('sk-proj-abc'), AiProviderKind.openai);
     expect(AiConfig.detectProvider('custom-host-key'), AiProviderKind.custom);
+
+    // Base URL HTTPS enforcement (blocks cleartext HTTP for remote hosts)
+    expect(AiConfig.isSafeBaseUrl('https://api.example.com/v1'), isTrue);
+    expect(AiConfig.isSafeBaseUrl('http://localhost:11434/v1'), isTrue);
+    expect(AiConfig.isSafeBaseUrl('http://127.0.0.1:8080/v1'), isTrue);
+    expect(AiConfig.isSafeBaseUrl('http://evil.example.com/v1'), isFalse);
 
     expect(FoodLookupService.isUsableChatModelId('gemini-3.5-flash-lite'), isTrue);
     expect(FoodLookupService.isUsableChatModelId('gemini-2.5-flash-preview-tts'), isFalse);

@@ -283,6 +283,12 @@ class FoodLookupService {
       if (config.provider == AiProviderKind.anthropic) {
         return await _discoverAnthropicModels(key);
       }
+      if (!AiConfig.isSafeBaseUrl(config.effectiveBaseUrl)) {
+        throw const FoodLookupException(
+          LookupFailureKind.invalidApiKey,
+          'Custom AI base URL must use https:// (or http://localhost for local models).',
+        );
+      }
       return await _discoverOpenAiCompatibleModels(
         apiKey: key,
         baseUrl: config.effectiveBaseUrl,
@@ -558,6 +564,12 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
             )
             .timeout(const Duration(seconds: 12));
       } else {
+        if (!AiConfig.isSafeBaseUrl(config.effectiveBaseUrl)) {
+          throw const FoodLookupException(
+            LookupFailureKind.invalidApiKey,
+            'Custom AI base URL must use https:// (or http://localhost for local models).',
+          );
+        }
         response = await _client
             .post(
               Uri.parse('${config.effectiveBaseUrl}/chat/completions'),
@@ -630,6 +642,12 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
             query: query,
             apiKey: key,
             model: config.selectedModel,
+          );
+        }
+        if (!AiConfig.isSafeBaseUrl(config.effectiveBaseUrl)) {
+          throw const FoodLookupException(
+            LookupFailureKind.invalidApiKey,
+            'Custom AI base URL must use https:// (or http://localhost for local models).',
           );
         }
         return await _lookupWithOpenAiCompatible(

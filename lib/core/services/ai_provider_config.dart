@@ -70,6 +70,20 @@ class AiConfig {
     return defaultBaseUrl(provider);
   }
 
+  /// Ensures API keys are only ever sent over HTTPS (or local loopback for
+  /// self-hosted models like Ollama on localhost / 127.0.0.1 / 10.0.2.2).
+  static bool isSafeBaseUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return false;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'https') return true;
+    if (scheme == 'http') {
+      final host = uri.host.toLowerCase();
+      return host == 'localhost' || host == '127.0.0.1' || host == '10.0.2.2';
+    }
+    return false;
+  }
+
   AiModelInfo? get selectedModelInfo =>
       cachedModels.where((m) => m.id == selectedModel).firstOrNull;
 
@@ -125,7 +139,10 @@ class AiConfig {
 /// Persists API key + detected provider + cached models securely on device.
 class AiConfigStore {
   AiConfigStore([FlutterSecureStorage? storage])
-      : _storage = storage ?? const FlutterSecureStorage();
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(encryptedSharedPreferences: true),
+            );
 
   static const _kApiKey = 'vertigo_gemini_api_key'; // keeps existing saved key!
   static const _kProvider = 'vertigo_ai_provider';

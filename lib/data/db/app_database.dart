@@ -283,7 +283,9 @@ class AppDatabase extends _$AppDatabase {
     final tokens =
         cleaned.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     if (tokens.isEmpty) return [];
-    final matchExpr = tokens.map((t) => '$t*').join(' ');
+    // Double-quote each token so FTS5 reserved keywords (OR, AND, NOT, NEAR)
+    // are treated as literal prefix terms and never cause syntax errors.
+    final matchExpr = tokens.map((t) => '"$t"*').join(' ');
 
     final rows = await customSelect(
       '''
