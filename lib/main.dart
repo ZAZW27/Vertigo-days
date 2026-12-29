@@ -5,7 +5,7 @@ import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/ui/screens/app_shell.dart';
-import 'package:remah/ui/screens/sub_screens.dart';
+import 'package:remah/ui/screens/first_launch_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();

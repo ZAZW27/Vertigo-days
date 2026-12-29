@@ -7,6 +7,7 @@ import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/screens/body_detail_screen.dart';
+import 'package:remah/ui/screens/first_launch_screen.dart';
 import 'package:remah/ui/screens/sub_screens.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 
