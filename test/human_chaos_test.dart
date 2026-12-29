@@ -419,5 +419,131 @@ void main() {
       expect((await repo.getEntriesForDate('2026-12-30')).length, 1);
       expect(await repo.getPlannedEntriesForDate('2026-12-30'), isEmpty);
     });
+
+    test(
+        'Day Burn/Gain target, regional Rp budget, Roti Bondy Pantry piece stock, and non-local toggle',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await seedStarterFoodsIfEmpty(db);
+      final repo = VertigoRepository(db);
+
+      // 1. Per-day Cut (-300 kcal), burn goal (350 kcal), and Rp 50k Balikpapan budget
+      await repo.saveDayTarget(
+        const DayTargetConfig(
+          entryDate: '2026-12-30',
+          mode: 'burn',
+          calorieDelta: -300,
+          burnExerciseGoal: 350,
+          budgetRp: 50000,
+          regionTier: 'outer',
+        ),
+      );
+      final target = await repo.getDayTarget('2026-12-30');
+      expect(target.effectiveCalorieGoal(2000), 1700);
+      expect(target.burnExerciseGoal, 350);
+      expect(target.budgetRp, 50000);
+      expect(target.regionTier, 'outer');
+
+      // 2. Regional price range: Balikpapan ('outer') costs more than Java ('java')
+      final ayam = (await repo.searchFoods('ayam')).first;
+      final javaCost = MealPlanEngine.estimateFoodCostRp(
+        food: ayam,
+        grams: 150,
+        regionTier: 'java',
+      );
+      final balikpapanCost = MealPlanEngine.estimateFoodCostRp(
+        food: ayam,
+        grams: 150,
+        regionTier: 'outer',
+      );
+      expect(balikpapanCost.cashMaxRp, greaterThan(javaCost.cashMaxRp));
+
+      // 3. Piece-based Pantry Stock ("Roti Bondy" 10 slices @ 35g, Rp 18,000):
+      //    Costs Rp 0 extra cash when planned, and decrements piecesLeft when eaten!
+      final rotiId = await repo.saveCustomFood(
+        name: 'Roti Bondy',
+        kcalPer100g: 275,
+        carbsPer100g: 49,
+        proteinPer100g: 8.5,
+        fatPer100g: 4.5,
+        defaultPortionLabel: '1 slice',
+        defaultPortionGrams: 35,
+      );
+      await repo.upsertPantryStock(
+        foodId: rotiId,
+        foodName: 'Roti Bondy',
+        piecesLeft: 10,
+        piecesTotal: 10,
+        gramsPerPiece: 35,
+        packPriceRp: 18000,
+      );
+      final pantryList = await repo.getPantryStock();
+      expect(pantryList.first.piecesLeft, 10);
+      expect(pantryList.first.pricePerPieceRp, 1800);
+
+      final rotiFood =
+          (await repo.getAllFoods()).firstWhere((f) => f.id == rotiId);
+      final stockedCost = MealPlanEngine.estimateFoodCostRp(
+        food: rotiFood,
+        grams: 70,
+        pantryByFoodId: {rotiId: pantryList.first},
+      );
+      expect(stockedCost.cashMaxRp, 0);
+      expect(stockedCost.usedPantryStock, isTrue);
+
+      // Plan 2 slices (70g) for Tomorrow in Diary -> summary shows "Plan · XXX kcal"
+      final pEntryId = await repo.addPlannedMealItems(
+        entryDate: '2026-12-30',
+        slot: 'Morning',
+        items: [
+          PendingFoodDraft.fromFood(
+            rotiFood,
+            grams: 70,
+            portionLabel: '2 pcs',
+          ),
+        ],
+      );
+      final summaries = await repo.getDailySummaryLabels(calorieGoal: 2000);
+      expect(summaries['2026-12-30'], startsWith('Plan · '));
+      expect(await repo.getAllPlannedDates(), contains('2026-12-30'));
+
+      // Eat the planned meal -> Pantry stock automatically drops from 10 -> 8 pcs!
+      await repo.logPlannedEntryToDiary(pEntryId);
+      final afterEatStock = await repo.getPantryStock();
+      expect(afterEatStock.first.piecesLeft, closeTo(8.0, 0.01));
+
+      // 4. Culinary portion sanity: instant coffee sachet capped at 20g (never 70g!)
+      final kopiId = await repo.saveCustomFood(
+        name: 'Kopi Saset Tora Bika',
+        kcalPer100g: 420,
+      );
+      final kopi =
+          (await repo.getAllFoods()).firstWhere((f) => f.id == kopiId);
+      expect(
+        MealPlanEngine.adequateGramsForTarget(kopi, targetKcal: 300),
+        20.0,
+      );
+
+      // 5. Non-local toggle ("do you want foods not from locals?")
+      final allFoods = await repo.getAllFoods();
+      final localOnly = MealPlanEngine.splitBySlot(
+        allFoods: allFoods,
+        slot: MealSlot.noon,
+        favoriteFoodIds: const {},
+        logCounts: const {},
+        includeNonLocal: false,
+      );
+      expect(localOnly.nonLocalIdeas, isEmpty);
+
+      final withNonLocal = MealPlanEngine.splitBySlot(
+        allFoods: allFoods,
+        slot: MealSlot.noon,
+        favoriteFoodIds: const {},
+        logCounts: const {},
+        includeNonLocal: true,
+      );
+      expect(withNonLocal.nonLocalIdeas.isNotEmpty, isTrue);
+    });
   });
 }

@@ -2,6 +2,92 @@ import 'package:drift/drift.dart';
 import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/data/db/app_database.dart';
 
+class DayTargetConfig {
+  const DayTargetConfig({
+    required this.entryDate,
+    this.mode = 'maintain', // 'burn' | 'maintain' | 'gain' | 'custom'
+    this.calorieDelta = 0, // e.g. -500, -300, 0, +300, +500
+    this.customCalorieGoal,
+    this.burnExerciseGoal = 0,
+    this.budgetRp,
+    this.regionTier = 'standard', // 'java' | 'standard' | 'outer' (Balikpapan/Kalimantan)
+  });
+
+  final String entryDate;
+  final String mode;
+  final int calorieDelta;
+  final int? customCalorieGoal;
+  final int burnExerciseGoal;
+  final int? budgetRp;
+  final String regionTier;
+
+  int effectiveCalorieGoal(int baseGoal) {
+    if (mode == 'custom' && customCalorieGoal != null && customCalorieGoal! > 0) {
+      return customCalorieGoal!;
+    }
+    return (baseGoal + calorieDelta).clamp(1000, 8000);
+  }
+
+  String shortBadge(int baseGoal) {
+    final eff = effectiveCalorieGoal(baseGoal);
+    final label = switch (mode) {
+      'burn' => 'Cut ${calorieDelta >= 0 ? "-300" : "$calorieDelta"}',
+      'gain' => 'Gain +${calorieDelta.abs()}',
+      'custom' => 'Target $eff',
+      _ => 'Maintain',
+    };
+    final burnPart = burnExerciseGoal > 0 ? ' · Burn $burnExerciseGoal' : '';
+    final budgetPart = (budgetRp != null && budgetRp! > 0)
+        ? ' · Rp ${(budgetRp! / 1000).round()}k'
+        : '';
+    return '$label$burnPart$budgetPart';
+  }
+}
+
+class FoodPriceRange {
+  const FoodPriceRange({
+    required this.foodId,
+    required this.priceMinRp,
+    required this.priceMaxRp,
+    this.perGrams = 100.0,
+  });
+
+  final int foodId;
+  final int priceMinRp;
+  final int priceMaxRp;
+  final double perGrams;
+
+  (int, int) estimateForGrams(double grams) {
+    final ratio = (perGrams > 0 ? grams / perGrams : 1.0).clamp(0.1, 30.0);
+    return ((priceMinRp * ratio).round(), (priceMaxRp * ratio).round());
+  }
+}
+
+class PantryStockItem {
+  const PantryStockItem({
+    required this.id,
+    this.foodId,
+    required this.foodName,
+    required this.piecesLeft,
+    required this.piecesTotal,
+    required this.gramsPerPiece,
+    this.packPriceRp,
+  });
+
+  final int id;
+  final int? foodId;
+  final String foodName;
+  final double piecesLeft;
+  final double piecesTotal;
+  final double gramsPerPiece;
+  final int? packPriceRp;
+
+  int? get pricePerPieceRp =>
+      (packPriceRp != null && piecesTotal > 0)
+          ? (packPriceRp! / piecesTotal).round()
+          : null;
+}
+
 class DiaryEntryWithItems {
   const DiaryEntryWithItems({
     required this.entry,
@@ -443,6 +529,10 @@ class VertigoRepository {
         await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
             .write(FoodsCompanion(lastUsedAt: Value(now)));
         await _maybeAutoFavorite(item.foodId!, defaultGrams: item.grams ?? 100);
+        await _consumePantryIfStocked(
+          foodId: item.foodId!,
+          gramsEaten: item.grams ?? 0,
+        );
       }
     }
     return entryId;
@@ -635,6 +725,25 @@ class VertigoRepository {
       if (count > 0) {
         final diff = calorieGoal - kcal;
         map[d] = diff >= 0 ? '$kcal kcal' : '$kcal kcal (+${-diff})';
+      }
+    }
+
+    // Also include dates that have Planned meals (when no ready logs exist yet)
+    final planRows = await db.customSelect('''
+      SELECT e.entry_date AS d,
+             COALESCE(SUM(ei.kcal), 0) AS plan_kcal,
+             COUNT(ei.id) AS cnt
+      FROM entries e
+      INNER JOIN entry_items ei ON ei.entry_id = e.id
+      WHERE e.status = 'planned'
+      GROUP BY e.entry_date
+    ''').get();
+    for (final row in planRows) {
+      final d = row.read<String>('d');
+      final cnt = row.read<int>('cnt');
+      final kcal = row.read<double>('plan_kcal').round();
+      if (cnt > 0 && !map.containsKey(d)) {
+        map[d] = 'Plan · $kcal kcal';
       }
     }
     return map;
@@ -894,8 +1003,12 @@ class VertigoRepository {
         .go();
   }
 
-  /// Promotes a planned meal entry straight into the real Diary for its date.
+  /// Promotes a planned meal entry straight into the real Diary for its date,
+  /// and decrements any matching Pantry piece stock automatically.
   Future<void> logPlannedEntryToDiary(int entryId) async {
+    final items = await (db.select(db.entryItems)
+          ..where((t) => t.entryId.equals(entryId)))
+        .get();
     await (db.update(db.entries)..where((t) => t.id.equals(entryId))).write(
       EntriesCompanion(
         status: const Value('ready'),
@@ -904,5 +1017,215 @@ class VertigoRepository {
     );
     await (db.update(db.entryItems)..where((t) => t.entryId.equals(entryId)))
         .write(const EntryItemsCompanion(itemStatus: Value('ready')));
+    for (final it in items) {
+      if (it.foodId != null) {
+        await _consumePantryIfStocked(
+          foodId: it.foodId!,
+          gramsEaten: it.grams ?? 0,
+        );
+      }
+    }
+  }
+
+  /// Promotes a single planned item into its own logged Diary entry.
+  Future<void> logSinglePlannedItemToDiary({
+    required String entryDate,
+    required EntryItem item,
+  }) async {
+    await createFoodEntry(
+      entryDate: entryDate,
+      rawText: item.portionLabel != null
+          ? '${item.portionLabel} ${item.name}'
+          : '${item.grams?.round() ?? 100}g ${item.name}',
+      items: [
+        PendingFoodDraft(
+          foodId: item.foodId,
+          name: item.name,
+          portionLabel: item.portionLabel,
+          grams: item.grams,
+          kcal: item.kcal,
+          protein: item.protein,
+          carbs: item.carbs,
+          fat: item.fat,
+          fiber: item.fiber,
+          sugar: item.sugar,
+          sodiumMg: item.sodiumMg,
+          source: item.source,
+          isAiEstimate: item.isAiEstimate,
+        ),
+      ],
+    );
+    await deletePlannedItem(item.id);
+  }
+
+  /// Returns all dates that currently have at least 1 planned item, ordered ascending.
+  Future<List<String>> getAllPlannedDates() async {
+    final rows = await db.customSelect('''
+      SELECT DISTINCT e.entry_date AS d
+      FROM entries e
+      INNER JOIN entry_items ei ON ei.entry_id = e.id
+      WHERE e.status = 'planned'
+      ORDER BY e.entry_date ASC
+    ''').get();
+    return rows.map((r) => r.read<String>('d')).toList();
+  }
+
+  // --- Per-Day Calorie / Burn / Gain / Budget Target ---
+
+  Future<DayTargetConfig> getDayTarget(String entryDate) async {
+    final rows = await db.customSelect(
+      'SELECT * FROM day_targets WHERE entry_date = ? LIMIT 1',
+      variables: [Variable.withString(entryDate)],
+    ).get();
+    if (rows.isEmpty) return DayTargetConfig(entryDate: entryDate);
+    final r = rows.first;
+    return DayTargetConfig(
+      entryDate: entryDate,
+      mode: r.read<String>('mode'),
+      calorieDelta: r.read<int>('calorie_delta'),
+      customCalorieGoal: r.readNullable<int>('custom_calorie_goal'),
+      burnExerciseGoal: r.read<int>('burn_exercise_goal'),
+      budgetRp: r.readNullable<int>('budget_rp'),
+      regionTier: r.read<String>('region_tier'),
+    );
+  }
+
+  Future<void> saveDayTarget(DayTargetConfig cfg) async {
+    await db.customStatement(
+      '''
+      INSERT INTO day_targets (
+        entry_date, mode, calorie_delta, custom_calorie_goal,
+        burn_exercise_goal, budget_rp, region_tier
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(entry_date) DO UPDATE SET
+        mode = excluded.mode,
+        calorie_delta = excluded.calorie_delta,
+        custom_calorie_goal = excluded.custom_calorie_goal,
+        burn_exercise_goal = excluded.burn_exercise_goal,
+        budget_rp = excluded.budget_rp,
+        region_tier = excluded.region_tier
+      ''',
+      [
+        cfg.entryDate,
+        cfg.mode,
+        cfg.calorieDelta,
+        cfg.customCalorieGoal,
+        cfg.burnExerciseGoal,
+        cfg.budgetRp,
+        cfg.regionTier,
+      ],
+    );
+  }
+
+  // --- Optional Food Price Ranges & Pantry Piece Stock ---
+
+  Future<Map<int, FoodPriceRange>> getAllFoodPrices() async {
+    final rows = await db.customSelect('SELECT * FROM food_prices').get();
+    return {
+      for (final r in rows)
+        r.read<int>('food_id'): FoodPriceRange(
+          foodId: r.read<int>('food_id'),
+          priceMinRp: r.read<int>('price_min_rp'),
+          priceMaxRp: r.read<int>('price_max_rp'),
+          perGrams: r.read<double>('per_grams'),
+        ),
+    };
+  }
+
+  Future<void> saveFoodPrice(FoodPriceRange price) async {
+    await db.customStatement(
+      '''
+      INSERT INTO food_prices (food_id, price_min_rp, price_max_rp, per_grams)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(food_id) DO UPDATE SET
+        price_min_rp = excluded.price_min_rp,
+        price_max_rp = excluded.price_max_rp,
+        per_grams = excluded.per_grams
+      ''',
+      [price.foodId, price.priceMinRp, price.priceMaxRp, price.perGrams],
+    );
+  }
+
+  Future<List<PantryStockItem>> getPantryStock() async {
+    final rows = await db
+        .customSelect('SELECT * FROM pantry_stock ORDER BY pieces_left DESC')
+        .get();
+    return rows
+        .map(
+          (r) => PantryStockItem(
+            id: r.read<int>('id'),
+            foodId: r.readNullable<int>('food_id'),
+            foodName: r.read<String>('food_name'),
+            piecesLeft: r.read<double>('pieces_left'),
+            piecesTotal: r.read<double>('pieces_total'),
+            gramsPerPiece: r.read<double>('grams_per_piece'),
+            packPriceRp: r.readNullable<int>('pack_price_rp'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> upsertPantryStock({
+    int? foodId,
+    required String foodName,
+    required double piecesLeft,
+    required double piecesTotal,
+    required double gramsPerPiece,
+    int? packPriceRp,
+  }) async {
+    if (foodId != null) {
+      await db.customStatement(
+        '''
+        INSERT INTO pantry_stock (food_id, food_name, pieces_left, pieces_total, grams_per_piece, pack_price_rp)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(food_id) DO UPDATE SET
+          food_name = excluded.food_name,
+          pieces_left = excluded.pieces_left,
+          pieces_total = excluded.pieces_total,
+          grams_per_piece = excluded.grams_per_piece,
+          pack_price_rp = excluded.pack_price_rp
+        ''',
+        [foodId, foodName, piecesLeft, piecesTotal, gramsPerPiece, packPriceRp],
+      );
+    } else {
+      await db.customStatement(
+        '''
+        INSERT INTO pantry_stock (food_id, food_name, pieces_left, pieces_total, grams_per_piece, pack_price_rp)
+        VALUES (NULL, ?, ?, ?, ?, ?)
+        ''',
+        [foodName, piecesLeft, piecesTotal, gramsPerPiece, packPriceRp],
+      );
+    }
+  }
+
+  Future<void> adjustPantryPieces(int id, double nextPiecesLeft) async {
+    if (nextPiecesLeft < 0) nextPiecesLeft = 0;
+    await db.customStatement(
+      'UPDATE pantry_stock SET pieces_left = ? WHERE id = ?',
+      [nextPiecesLeft, id],
+    );
+  }
+
+  Future<void> deletePantryItem(int id) async {
+    await db.customStatement('DELETE FROM pantry_stock WHERE id = ?', [id]);
+  }
+
+  Future<void> _consumePantryIfStocked({
+    required int foodId,
+    required double gramsEaten,
+  }) async {
+    if (gramsEaten <= 0) return;
+    final rows = await db.customSelect(
+      'SELECT * FROM pantry_stock WHERE food_id = ? LIMIT 1',
+      variables: [Variable.withInt(foodId)],
+    ).get();
+    if (rows.isEmpty) return;
+    final r = rows.first;
+    final left = r.read<double>('pieces_left');
+    final gPerPiece = r.read<double>('grams_per_piece');
+    if (left <= 0 || gPerPiece <= 0) return;
+    final used = (gramsEaten / gPerPiece).clamp(0.25, left);
+    final next = ((left - used) * 2).round() / 2.0; // nearest 0.5 piece
+    await adjustPantryPieces(r.read<int>('id'), next < 0 ? 0 : next);
   }
 }

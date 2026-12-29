@@ -170,6 +170,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
   String _summaryFor(String dateKey, int offset) {
     final custom = widget.daySummaries[dateKey];
     if (custom != null && custom.isNotEmpty) return custom;
+    if (offset > 0) return 'Tap to plan';
     if (offset == 0) return S.nothingLoggedYet;
     return S.noLogs;
   }
@@ -416,8 +417,11 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                           final isSelected = dist < 0.35;
                           final isToday = offset == 0;
                           final isUpcoming = offset > 0;
-                          final showSummary =
-                              !isExtraWheelDate && delta <= 0.35 && summaryFade > 0.02;
+                          final hasPlanOrLog =
+                              widget.daySummaries.containsKey(DateFormat('yyyy-MM-dd').format(_dateForOffset(offset)));
+                          final showSummary = !isExtraWheelDate &&
+                              (delta <= 0.35 || hasPlanOrLog) &&
+                              summaryFade > 0.02;
                           final date = _dateForOffset(offset);
                           final key = DateFormat('yyyy-MM-dd').format(date);
                           final overGoal = widget.overGoalDates.contains(key);

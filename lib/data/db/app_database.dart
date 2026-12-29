@@ -196,8 +196,44 @@ class AppDatabase extends _$AppDatabase {
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
+          await _ensurePlanningAndBudgetTables();
         },
       );
+
+  /// Non-destructive schema extensions for per-day calorie/burn/gain targets,
+  /// optional Rupiah price ranges, and piece-based Pantry stock (e.g. Roti Bondy).
+  Future<void> _ensurePlanningAndBudgetTables() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS day_targets (
+        entry_date TEXT PRIMARY KEY NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'maintain',
+        calorie_delta INTEGER NOT NULL DEFAULT 0,
+        custom_calorie_goal INTEGER,
+        burn_exercise_goal INTEGER NOT NULL DEFAULT 0,
+        budget_rp INTEGER,
+        region_tier TEXT NOT NULL DEFAULT 'standard'
+      );
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS food_prices (
+        food_id INTEGER PRIMARY KEY NOT NULL,
+        price_min_rp INTEGER NOT NULL,
+        price_max_rp INTEGER NOT NULL,
+        per_grams REAL NOT NULL DEFAULT 100.0
+      );
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS pantry_stock (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        food_id INTEGER UNIQUE,
+        food_name TEXT NOT NULL,
+        pieces_left REAL NOT NULL,
+        pieces_total REAL NOT NULL,
+        grams_per_piece REAL NOT NULL DEFAULT 40.0,
+        pack_price_rp INTEGER
+      );
+    ''');
+  }
 
   Future<void> _createFts5Index() async {
     await customStatement('''

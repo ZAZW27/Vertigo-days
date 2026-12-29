@@ -21,6 +21,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   RemahTab _activeTab = RemahTab.diary;
   int _tabDirection = 1;
+  DateTime? _diaryInitialDate;
 
   void _selectTab(RemahTab tab) {
     if (tab == _activeTab) return;
@@ -30,12 +31,27 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  void _jumpToDiaryDate(DateTime date) {
+    setState(() {
+      _diaryInitialDate = date;
+      _tabDirection = -1;
+      _activeTab = RemahTab.diary;
+    });
+  }
+
   Widget _buildActiveScreen() {
     return switch (_activeTab) {
-      RemahTab.diary => DiaryScreen(db: widget.db),
+      RemahTab.diary => DiaryScreen(
+          key: ValueKey('diary-${_diaryInitialDate?.toIso8601String() ?? "default"}'),
+          db: widget.db,
+          initialDate: _diaryInitialDate,
+        ),
       RemahTab.foods => FoodsScreen(db: widget.db),
       RemahTab.weight => WeightScreen(db: widget.db),
-      RemahTab.plan => PlanScreen(db: widget.db),
+      RemahTab.plan => PlanScreen(
+          db: widget.db,
+          onJumpToDiaryDate: _jumpToDiaryDate,
+        ),
       RemahTab.settings => SettingsScreen(db: widget.db),
     };
   }

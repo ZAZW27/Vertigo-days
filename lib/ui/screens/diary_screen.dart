@@ -6,6 +6,7 @@ import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/core/services/home_widget_sync.dart';
+import 'package:remah/core/services/meal_plan_engine.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -15,11 +16,13 @@ import 'package:remah/ui/widgets/exercise_picker_sheet.dart';
 import 'package:remah/ui/widgets/food_sheets.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 import 'package:remah/ui/widgets/remah_date_wheel.dart';
+import 'package:remah/ui/widgets/smart_meal_picker_modal.dart';
 
 class DiaryScreen extends StatefulWidget {
-  const DiaryScreen({super.key, required this.db});
+  const DiaryScreen({super.key, required this.db, this.initialDate});
 
   final AppDatabase db;
+  final DateTime? initialDate;
 
   @override
   State<DiaryScreen> createState() => _DiaryScreenState();
@@ -29,7 +32,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
   final FoodLookupService _lookupService = FoodLookupService();
   final AiConfigStore _aiStore = AiConfigStore();
-  DateTime _selectedDate = DateTime.now();
+  late DateTime _selectedDate = widget.initialDate ?? DateTime.now();
   int _dateDirection = 1;
   final _inputController = TextEditingController();
   final _scrollController = ScrollController();
@@ -41,8 +44,18 @@ class _DiaryScreenState extends State<DiaryScreen> {
   String? _statusBanner;
 
   UserSetting? _settings;
+  DayTargetConfig? _dayTarget;
   List<DiaryEntryWithItems> _entries = [];
+  List<DiaryEntryWithItems> _plannedEntries = [];
   int _waterGlasses = 0;
+
+  bool get _isFutureDate {
+    final now = DateTime.now();
+    final todayClean = DateTime(now.year, now.month, now.day);
+    final selClean =
+        DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
+    return selClean.isAfter(todayClean);
+  }
   List<Food> _recentFoods = [];
   List<Favorite> _favorites = [];
   List<Food> _suggestions = [];
@@ -118,7 +131,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
   Future<void> _loadAll() async {
     final settings = await widget.db.getSettings();
+    final dayTarget = await _repo.getDayTarget(_dateKey);
     final entries = await _repo.getEntriesForDate(_dateKey);
+    final planned = await _repo.getPlannedEntriesForDate(_dateKey);
     final water = await _repo.getWaterGlassesForDate(_dateKey);
     final recent = await _repo.getRecentFoods(limit: 8);
     final favs = await _repo.getFavorites();
@@ -129,7 +144,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
     if (!mounted) return;
     setState(() {
       _settings = settings;
+      _dayTarget = dayTarget;
       _entries = entries;
+      _plannedEntries = planned;
       _waterGlasses = water;
       _recentFoods = recent;
       _favorites = favs;
@@ -537,6 +554,26 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
     if (drafts.isEmpty) return;
 
+    // On future dates, ask which Plan slot to save into (or log directly)
+    if (_isFutureDate && mounted) {
+      final slotChoice = await _askPlanSlotForFutureInput();
+      if (slotChoice == null) return;
+      if (slotChoice != 'log') {
+        await _repo.addPlannedMealItems(
+          entryDate: _dateKey,
+          slot: slotChoice,
+          items: drafts,
+        );
+        _inputController.clear();
+        setState(() {
+          _suggestions = [];
+          _statusBanner = null;
+        });
+        await _loadAll();
+        return;
+      }
+    }
+
     await _repo.createFoodEntry(
       entryDate: _dateKey,
       rawText: raw,
@@ -701,22 +738,28 @@ class _DiaryScreenState extends State<DiaryScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
-    final kcalGoal = settings?.calorieGoal ?? 2000;
+    final baseGoal = settings?.calorieGoal ?? 2000;
+    final kcalGoal = _dayTarget?.effectiveCalorieGoal(baseGoal) ?? baseGoal;
     final carbsGoal = settings?.carbsGoalG ?? 250;
     final proteinGoal = settings?.proteinGoalG ?? 100;
     final fatGoal = settings?.fatGoalG ?? 65;
     final waterGoal = settings?.waterGoalGlasses ?? 8;
     final totals = _totals;
+    final showPlanSection = _isFutureDate || _plannedEntries.isNotEmpty;
 
     final midItems = <Widget>[
-      _buildCaloriesCard(totals, kcalGoal),
+      _buildCaloriesCard(totals, kcalGoal, baseGoal),
       const SizedBox(height: 8),
       _buildMacrosCard(totals, carbsGoal, proteinGoal, fatGoal),
       const SizedBox(height: 8),
       _buildWaterCard(waterGoal),
       const SizedBox(height: 14),
-      if (_entries.isEmpty)
-        _buildEmptyDiaryState()
+      if (showPlanSection) ...[
+        _buildDiaryPlanSection(kcalGoal),
+        const SizedBox(height: 12),
+      ],
+      if (_entries.isEmpty && !showPlanSection)
+        _buildEmptyDiaryState(kcalGoal)
       else
         ..._entries.map(
           (e) => Padding(
@@ -886,11 +929,18 @@ class _DiaryScreenState extends State<DiaryScreen> {
     );
   }
 
-  Widget _buildCaloriesCard(DayTotals totals, int goal) {
+  Widget _buildCaloriesCard(DayTotals totals, int goal, int baseGoal) {
     final fmt = NumberFormat('#,###');
     final eaten = totals.foodKcal.round();
     final exercise = totals.exerciseKcal.round();
     final remaining = totals.remainingKcal(goal).round();
+    final burnGoal = _dayTarget?.burnExerciseGoal ?? 0;
+    final badge = _dayTarget?.shortBadge(baseGoal) ?? 'Maintain';
+    final hasCustomDayTarget = (_dayTarget != null) &&
+        (_dayTarget!.mode != 'maintain' ||
+            _dayTarget!.burnExerciseGoal > 0 ||
+            (_dayTarget!.budgetRp ?? 0) > 0);
+
     return RemahSurfaceCard(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       child: Column(
@@ -908,12 +958,32 @@ class _DiaryScreenState extends State<DiaryScreen> {
               ),
               const SizedBox(width: 8),
               Flexible(
-                child: Text(
-                  '${S.goal} ${fmt.format(goal)} kcal',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: RemahTypography.label,
+                child: GestureDetector(
+                  onTap: () => _openDayTargetSheet(baseGoal),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: hasCustomDayTarget
+                          ? RemahColors.accent
+                          : RemahColors.onSurface14,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      hasCustomDayTarget
+                          ? '${fmt.format(goal)} kcal · $badge ✎'
+                          : '${S.goal} ${fmt.format(goal)} kcal ✎',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: RemahTypography.caption.copyWith(
+                        color: hasCustomDayTarget
+                            ? RemahColors.text
+                            : RemahColors.onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -926,7 +996,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
               ),
               Expanded(
                 child: _CalorieStat(
-                  value: fmt.format(exercise),
+                  value: burnGoal > 0
+                      ? '${fmt.format(exercise)}/$burnGoal'
+                      : fmt.format(exercise),
                   label: S.exercise,
                 ),
               ),
@@ -1300,9 +1372,335 @@ class _DiaryScreenState extends State<DiaryScreen> {
     );
   }
 
-  Widget _buildEmptyDiaryState() {
+  Future<void> _openDayTargetSheet(int baseGoal) async {
+    final changed = await showDayTargetAndBudgetSheet(
+      context,
+      repo: _repo,
+      entryDate: _dateKey,
+      baseCalorieGoal: baseGoal,
+    );
+    if (changed == true) {
+      await _loadAll();
+    }
+  }
+
+  Future<void> _openSmartPlanModal(MealSlot slot, int kcalGoal) async {
+    await showSmartMealPickerModal(
+      context,
+      repo: _repo,
+      entryDate: _dateKey,
+      effectiveCalorieGoal: kcalGoal,
+      initialSlot: slot,
+      onChanged: _loadAll,
+    );
+    await _loadAll();
+  }
+
+  Future<void> _autoPlanEntireDayInDiary(int kcalGoal) async {
+    final allFoods = await _repo.getAllFoods();
+    if (allFoods.isEmpty) return;
+    final favs = await _repo.getFavorites();
+    final counts = await _repo.getFoodLogCounts();
+    final prices = await _repo.getAllFoodPrices();
+    final pantry = await _repo.getPantryStock();
+    final pantryMap = {
+      for (final p in pantry)
+        if (p.foodId != null && p.piecesLeft > 0) p.foodId!: p,
+    };
+    final favIds = favs.map((f) => f.foodId).whereType<int>().toSet();
+
+    for (final slot in MealSlot.values) {
+      await _repo.clearPlannedSlot(_dateKey, slot.label);
+      final drafts = MealPlanEngine.autoGenerateSlotOffline(
+        slot: slot,
+        allFoods: allFoods,
+        favoriteFoodIds: favIds,
+        logCounts: counts,
+        dailyCalorieGoal: kcalGoal,
+        pantryByFoodId: pantryMap,
+        customPrices: prices,
+        dailyBudgetRp: _dayTarget?.budgetRp,
+        regionTier: _dayTarget?.regionTier ?? 'standard',
+        includeNonLocal: false,
+      );
+      if (drafts.isNotEmpty) {
+        await _repo.addPlannedMealItems(
+          entryDate: _dateKey,
+          slot: slot.label,
+          items: drafts,
+        );
+      }
+    }
+    await _loadAll();
+  }
+
+  Future<String?> _askPlanSlotForFutureInput() {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: RemahColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Add to $_dateKey Meal Plan?',
+                style: RemahTypography.title.copyWith(
+                  color: RemahColors.onSurface,
+                  fontSize: 18,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Pick a meal slot for this upcoming day (also appears in your Plan tab).',
+                style: RemahTypography.caption,
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: MealSlot.values.map((s) {
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        right: s != MealSlot.night ? 8 : 0,
+                      ),
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.of(context).pop(s.label),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: RemahColors.accent,
+                          foregroundColor: RemahColors.text,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: Text(s.label),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop('log'),
+                child: const Text(
+                  'Log directly as eaten instead',
+                  style: TextStyle(color: RemahColors.onSurface72),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDiaryPlanSection(int kcalGoal) {
+    final plannedKcal = _plannedEntries.fold(
+      0.0,
+      (sum, e) => sum + e.items.fold(0.0, (s, i) => s + (i.kcal ?? 0)),
+    );
+    final budgetRp = _dayTarget?.budgetRp;
+
+    return RemahSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isFutureDate ? 'Day Meal Plan' : 'Planned for Today',
+                      style: RemahTypography.bodyStrong,
+                    ),
+                    Text(
+                      '${plannedKcal.round()} / $kcalGoal kcal planned${(budgetRp != null && budgetRp > 0) ? " · Budget Rp ${(budgetRp / 1000).round()}k" : ""}',
+                      style: RemahTypography.caption,
+                    ),
+                  ],
+                ),
+              ),
+              GestureDetector(
+                onTap: () => _autoPlanEntireDayInDiary(kcalGoal),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: RemahColors.accent,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 13,
+                        color: RemahColors.text,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Auto Day',
+                        style: RemahTypography.caption.copyWith(
+                          color: RemahColors.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: () => _openSmartPlanModal(MealSlot.morning, kcalGoal),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: RemahColors.onSurface14,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '+ Pick',
+                    style: RemahTypography.caption.copyWith(
+                      color: RemahColors.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...MealSlot.values.map((slot) {
+            final tag = 'Plan · ${slot.label}';
+            final entry = _plannedEntries
+                .where((e) => e.entry.rawText == tag)
+                .firstOrNull;
+            final slotKcal = entry == null
+                ? 0
+                : entry.items.fold(0.0, (s, i) => s + (i.kcal ?? 0)).round();
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: RemahColors.onSurface10,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${slot.label} · ${slot.mealType}${slotKcal > 0 ? " ($slotKcal kcal)" : ""}',
+                          style:
+                              RemahTypography.bodyStrong.copyWith(fontSize: 13.5),
+                        ),
+                      ),
+                      if (entry != null && entry.items.isNotEmpty) ...[
+                        GestureDetector(
+                          onTap: () async {
+                            await _repo.logPlannedEntryToDiary(entry.entry.id);
+                            await _loadAll();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Text(
+                              'Eat all',
+                              style: RemahTypography.caption.copyWith(
+                                color: RemahColors.accent,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      GestureDetector(
+                        onTap: () => _openSmartPlanModal(slot, kcalGoal),
+                        child: Text(
+                          '+ Add',
+                          style: RemahTypography.caption.copyWith(
+                            color: RemahColors.onSurface,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (entry != null && entry.items.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    ...entry.items.map((item) => Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Row(
+                            children: [
+                              GestureDetector(
+                                onTap: () async {
+                                  await _repo.logSinglePlannedItemToDiary(
+                                    entryDate: _dateKey,
+                                    item: item,
+                                  );
+                                  await _loadAll();
+                                },
+                                child: const Padding(
+                                  padding: EdgeInsets.only(right: 8),
+                                  child: Icon(
+                                    Icons.check_circle_outline_rounded,
+                                    size: 18,
+                                    color: RemahColors.accent,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  item.name,
+                                  style: RemahTypography.body.copyWith(
+                                    color: RemahColors.onSurface,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${item.portionLabel != null ? "${item.portionLabel} · " : ""}${item.grams?.round() ?? 100}g · ${item.kcal?.round() ?? 0} kcal',
+                                style: RemahTypography.caption,
+                              ),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: () async {
+                                  await _repo.deletePlannedItem(item.id);
+                                  await _loadAll();
+                                },
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  size: 15,
+                                  color: RemahColors.onSurface72,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )),
+                  ],
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyDiaryState(int kcalGoal) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24),
+      padding: const EdgeInsets.symmetric(vertical: 22),
       child: Column(
         children: [
           const Icon(
@@ -1320,6 +1718,40 @@ class _DiaryScreenState extends State<DiaryScreen> {
             S.diaryEmptyHint,
             textAlign: TextAlign.center,
             style: RemahTypography.label.copyWith(color: RemahColors.text64),
+          ),
+          const SizedBox(height: 14),
+          GestureDetector(
+            onTap: () => _openSmartPlanModal(MealSlot.morning, kcalGoal),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: RemahColors.dayFill,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: RemahColors.accent),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.calendar_today_rounded,
+                    size: 13,
+                    color: RemahColors.text,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'Plan meals for this day',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: RemahTypography.caption.copyWith(
+                        color: RemahColors.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
