@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 
@@ -26,31 +27,31 @@ class RemahBottomBar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _NavItem(
-                label: 'Diary',
+                label: S.tabDiary,
                 icon: Icons.menu_book_rounded,
                 active: activeTab == RemahTab.diary,
                 onTap: () => onSelect(RemahTab.diary),
               ),
               _NavItem(
-                label: 'Foods',
+                label: S.tabFoods,
                 icon: Icons.restaurant_menu_rounded,
                 active: activeTab == RemahTab.foods,
                 onTap: () => onSelect(RemahTab.foods),
               ),
               _NavItem(
-                label: 'Weight',
+                label: S.tabWeight,
                 icon: Icons.monitor_weight_outlined,
                 active: activeTab == RemahTab.weight,
                 onTap: () => onSelect(RemahTab.weight),
               ),
               _NavItem(
-                label: 'Plan',
+                label: S.tabPlan,
                 icon: Icons.calendar_today_rounded,
                 active: activeTab == RemahTab.plan,
                 onTap: () => onSelect(RemahTab.plan),
               ),
               _NavItem(
-                label: 'Settings',
+                label: S.tabSettings,
                 icon: Icons.tune_rounded,
                 active: activeTab == RemahTab.settings,
                 onTap: () => onSelect(RemahTab.settings),

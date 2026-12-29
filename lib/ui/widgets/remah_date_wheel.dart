@@ -3,14 +3,16 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 
 /// Compact diagonal circular wheel date header:
-/// - Upper-left: editorial drop-cap date ("T" large + "oday,"/"omorrow,"/"esterday," smaller)
-///   + "Dec 2026" underneath (tap anywhere here to open the calendar picker).
-/// - Diagonal arc: 5 circular day chips (-2, -1, 0, +1, +2) with selected day
-///   larger & gold, filling the lower-left slot cleanly.
+/// - Upper-left: editorial drop-cap date ("T" large + larger readable tail, auto-scaled
+///   so it never overflows into the circles) + "Dec 2026" underneath.
+/// - Natural 1:1 scroll direction: dragging down pulls earlier dates down into focus;
+///   dragging up pulls later dates up into focus.
+/// - Larger center gold circle (52px) with progressive size & opacity falloff outward.
 /// - Brief daily summary right beside each past & selected circle.
 class RemahDateWheel extends StatefulWidget {
   const RemahDateWheel({
@@ -100,9 +102,11 @@ class _RemahDateWheelState extends State<RemahDateWheel>
 
   void _onDragUpdate(DragUpdateDetails details) {
     _snapController.stop();
-    const pixelsPerDay = 44.0;
+    const pixelsPerDay = 46.0;
+    // Natural direction: dragging down pulls upper (earlier) dates down into focus;
+    // dragging up pulls lower (later) dates up into focus.
     setState(() {
-      _wheelPos += details.delta.dy / pixelsPerDay;
+      _wheelPos -= details.delta.dy / pixelsPerDay;
     });
     final currentDay = _wheelPos.round();
     if (currentDay != _lastHapticDay) {
@@ -113,7 +117,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
   }
 
   void _onDragEnd(DragEndDetails details) {
-    final velocityDays = details.velocity.pixelsPerSecond.dy / 44.0;
+    final velocityDays = -details.velocity.pixelsPerSecond.dy / 46.0;
     final projected =
         (_wheelPos + (velocityDays * 0.14).clamp(-4.0, 4.0)).roundToDouble();
     _animateTo(projected);
@@ -121,43 +125,50 @@ class _RemahDateWheelState extends State<RemahDateWheel>
 
   String _primaryTitle(DateTime d) {
     final offset = _dayOffset(d);
-    if (offset == 0) return 'Today,';
-    if (offset == -1) return 'Yesterday,';
-    if (offset == 1) return 'Tomorrow,';
-    return '${DateFormat('EEE').format(d)},';
+    if (offset == 0) return S.today;
+    if (offset == -1) return S.yesterday;
+    if (offset == 1) return S.tomorrow;
+    return '${S.weekdayShort(d.weekday)},';
   }
 
   String _summaryFor(String dateKey, int offset) {
     final custom = widget.daySummaries[dateKey];
     if (custom != null && custom.isNotEmpty) return custom;
-    if (offset == 0) return 'Nothing logged yet';
-    return 'No logs';
+    if (offset == 0) return S.nothingLoggedYet;
+    return S.noLogs;
   }
 
   Widget _buildDropCapTitle(String text) {
     final lead = text.substring(0, 1);
     final rest = text.substring(1);
-    return RichText(
-      maxLines: 1,
-      text: TextSpan(
-        children: [
-          TextSpan(
-            text: lead,
-            style: RemahTypography.title.copyWith(
-              fontSize: 22,
-              height: 1.05,
-              color: RemahColors.text,
-            ),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 86),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: RichText(
+          maxLines: 1,
+          text: TextSpan(
+            children: [
+              TextSpan(
+                text: lead,
+                style: RemahTypography.title.copyWith(
+                  fontSize: 24,
+                  height: 1.05,
+                  color: RemahColors.text,
+                ),
+              ),
+              TextSpan(
+                text: rest,
+                style: RemahTypography.bodyStrong.copyWith(
+                  fontSize: 15.5,
+                  height: 1.05,
+                  color: RemahColors.text,
+                ),
+              ),
+            ],
           ),
-          TextSpan(
-            text: rest,
-            style: RemahTypography.bodyStrong.copyWith(
-              fontSize: 13,
-              height: 1.05,
-              color: RemahColors.text,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -166,9 +177,9 @@ class _RemahDateWheelState extends State<RemahDateWheel>
   Widget build(BuildContext context) {
     final activeOffset = _wheelPos.round();
     final activeDate = _dateForOffset(activeOffset);
-    final monthYear = DateFormat('MMM yyyy').format(activeDate);
+    final monthYear = '${S.monthShort(activeDate.month)} ${activeDate.year}';
 
-    // 5 circles along the diagonal arc (-2, -1, 0, +1, +2) filling the lower-left slot
+    // 5 circles along the diagonal arc (-2, -1, 0, +1, +2)
     final visibleOffsets = <int>[
       activeOffset - 2,
       activeOffset - 1,
@@ -177,10 +188,10 @@ class _RemahDateWheelState extends State<RemahDateWheel>
       activeOffset + 2,
     ];
 
-    const double wheelHeight = 152;
-    const double centerX = 28;
-    const double centerY = 36;
-    const double radius = 96;
+    const double wheelHeight = 158;
+    const double centerX = 32;
+    const double centerY = 38;
+    const double radius = 100;
 
     return ClipRect(
       child: SizedBox(
@@ -188,7 +199,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
         width: double.infinity,
         child: Stack(
           children: [
-            // Upper-left: drop-cap "Today," / "Tomorrow," / "Yesterday," + "Dec 2026"
+            // Upper-left: drop-cap date + month/year (tap opens calendar picker)
             Positioned(
               left: 16,
               top: 16,
@@ -215,14 +226,14 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                           Text(
                             monthYear,
                             style: RemahTypography.label.copyWith(
-                              fontSize: 11.5,
+                              fontSize: 12,
                               color: RemahColors.text64,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           const Icon(
                             Icons.keyboard_arrow_down_rounded,
-                            size: 15,
+                            size: 16,
                             color: RemahColors.text64,
                           ),
                         ],
@@ -241,7 +252,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
-                              'Today',
+                              S.backToToday,
                               style: RemahTypography.caption.copyWith(
                                 fontSize: 10,
                                 color: RemahColors.text,
@@ -273,8 +284,14 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                     final x = centerX + radius * math.cos(angle);
                     final y = centerY + radius * math.sin(angle);
 
-                    final size = (46.0 - (dist.clamp(0.0, 2.0) * 8.0));
-                    final opacity = (1.0 - (dist * 0.24)).clamp(0.34, 1.0);
+                    // Bigger center circle (52px), gradually shrinking outward (39px -> 29px)
+                    final d1 = dist.clamp(0.0, 1.0);
+                    final d2 = (dist - 1.0).clamp(0.0, 1.0);
+                    final size = 52.0 - (13.0 * d1) - (10.0 * d2);
+
+                    // Progressive opacity falloff outward (1.0 -> 0.62 -> 0.26)
+                    final opacity = (1.0 - (0.37 * dist)).clamp(0.24, 1.0);
+
                     final isSelected = dist < 0.35;
                     final isToday = offset == 0;
                     final isUpcoming = offset > 0;
@@ -296,7 +313,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                               onTap: () => _animateTo(offset.toDouble()),
                               child: _CircularDayChip(
                                 size: size,
-                                weekday: DateFormat('E').format(date),
+                                weekday: S.weekdayShort(date.weekday),
                                 day: date.day.toString(),
                                 isSelected: isSelected,
                                 isToday: isToday,
@@ -315,7 +332,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: RemahTypography.caption.copyWith(
-                                      fontSize: isSelected ? 12 : 11,
+                                      fontSize: isSelected ? 12.5 : 11,
                                       fontWeight: isSelected
                                           ? FontWeight.w600
                                           : FontWeight.w500,
@@ -392,7 +409,7 @@ class _CircularDayChip extends StatelessWidget {
         ? RemahColors.text48
         : RemahColors.text;
 
-    final scaleFactor = size / 46.0;
+    final scaleFactor = size / 52.0;
 
     return AnimatedContainer(
       duration: RemahMotion.fast,
@@ -413,7 +430,7 @@ class _CircularDayChip extends StatelessWidget {
               Text(
                 weekday,
                 style: RemahTypography.caption.copyWith(
-                  fontSize: (9.0 * scaleFactor).clamp(7.0, 9.0),
+                  fontSize: (10.0 * scaleFactor).clamp(6.5, 10.0),
                   height: 1.1,
                   color: weekdayColor,
                 ),
@@ -421,7 +438,7 @@ class _CircularDayChip extends StatelessWidget {
               Text(
                 day,
                 style: RemahTypography.number.copyWith(
-                  fontSize: (14.0 * scaleFactor).clamp(10.5, 14.0),
+                  fontSize: (15.5 * scaleFactor).clamp(9.5, 15.5),
                   height: 1.15,
                   color: dayColor,
                 ),

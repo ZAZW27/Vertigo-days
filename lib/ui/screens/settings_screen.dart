@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -22,7 +23,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        const RemahPageHeader(title: 'Settings', showBack: false),
+        RemahPageHeader(title: S.tabSettings, showBack: false),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -31,7 +32,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Daily goals', style: RemahTypography.bodyStrong),
+                    Text(S.language, style: RemahTypography.bodyStrong),
+                    const SizedBox(height: 10),
+                    RemahSegmentedControl(
+                      options: const ['English', 'Indonesia'],
+                      selectedIndex:
+                          AppLanguageController.instance.isId ? 1 : 0,
+                      onSelect: (i) {
+                        AppLanguageController.instance
+                            .setLang(i == 1 ? AppLang.id : AppLang.en);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              RemahSurfaceCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(S.dailyGoals, style: RemahTypography.bodyStrong),
                     const SizedBox(height: 12),
                     const Row(
                       children: [
@@ -65,7 +85,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 8),
                     _SettingsLinkRow(
                       icon: Icons.calculate_outlined,
-                      label: 'Goal calculator',
+                      label: S.goalCalculator,
                       onTap: () {
                         Navigator.of(context).push(
                           RemahPageRoute(
@@ -77,7 +97,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const Divider(color: RemahColors.onSurface14),
                     _SettingsLinkRow(
                       icon: Icons.accessibility_new_rounded,
-                      label: 'Body & measurements',
+                      label: S.bodyAndMeasurements,
                       onTap: () {
                         Navigator.of(context).push(
                           RemahPageRoute(
@@ -89,7 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const Divider(color: RemahColors.onSurface14),
                     _SettingsLinkRow(
                       icon: Icons.notifications_none_rounded,
-                      label: 'Reminders',
+                      label: S.reminders,
                       onTap: () {
                         Navigator.of(context).push(
                           RemahPageRoute(
@@ -108,17 +128,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Save foods on this phone',
+                                S.saveFoodsTitle,
                                 style: RemahTypography.bodyStrong,
                               ),
-                              SizedBox(height: 2),
+                              const SizedBox(height: 2),
                               Text(
-                                'Faster, works offline, uses less AI quota',
+                                S.saveFoodsSubtitle,
                                 style: RemahTypography.caption,
                               ),
                             ],

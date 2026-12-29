@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -134,16 +135,16 @@ class _DiaryScreenState extends State<DiaryScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Calories', style: RemahTypography.bodyStrong),
-              Text('Goal 2,000 kcal', style: RemahTypography.label),
+              Text(S.calories, style: RemahTypography.bodyStrong),
+              Text('${S.goal} 2,000 kcal', style: RemahTypography.label),
             ],
           ),
           const SizedBox(height: 8),
-          const Row(
+          Row(
             children: [
-              Expanded(child: _CalorieStat(value: '0', label: 'Food')),
-              Expanded(child: _CalorieStat(value: '0', label: 'Exercise')),
-              Expanded(child: _CalorieStat(value: '2,000', label: 'Remaining')),
+              Expanded(child: _CalorieStat(value: '0', label: S.food)),
+              Expanded(child: _CalorieStat(value: '0', label: S.exercise)),
+              Expanded(child: _CalorieStat(value: '2,000', label: S.remaining)),
             ],
           ),
           const SizedBox(height: 8),
@@ -154,29 +155,29 @@ class _DiaryScreenState extends State<DiaryScreen> {
   }
 
   Widget _buildMacrosCard() {
-    return const RemahSurfaceCard(
-      padding: EdgeInsets.fromLTRB(16, 14, 16, 16),
+    return RemahSurfaceCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       child: Row(
         children: [
           Expanded(
             child: _MacroColumn(
-              label: 'Carbs',
+              label: S.carbs,
               eaten: 0,
               goal: 250,
             ),
           ),
-          SizedBox(width: 16),
+          const SizedBox(width: 16),
           Expanded(
             child: _MacroColumn(
-              label: 'Protein',
+              label: S.protein,
               eaten: 0,
               goal: 100,
             ),
           ),
-          SizedBox(width: 16),
+          const SizedBox(width: 16),
           Expanded(
             child: _MacroColumn(
-              label: 'Fat',
+              label: S.fat,
               eaten: 0,
               goal: 65,
             ),
@@ -202,9 +203,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
             color: RemahColors.onSurface,
           ),
           const SizedBox(width: 10),
-          const Text('Water', style: RemahTypography.bodyStrong),
+          Text(S.water, style: RemahTypography.bodyStrong),
           const SizedBox(width: 10),
-          const Text('0 / 8 glasses', style: RemahTypography.label),
+          Text('0 / 8 ${S.glasses}', style: RemahTypography.label),
           const Spacer(),
           Container(
             width: 32,
@@ -236,12 +237,12 @@ class _DiaryScreenState extends State<DiaryScreen> {
           ),
           const SizedBox(height: 12),
           Text(
-            'Nothing logged yet',
+            S.nothingLoggedYet,
             style: RemahTypography.bodyStrong.copyWith(color: RemahColors.text),
           ),
           const SizedBox(height: 4),
           Text(
-            'Type what you ate or did below to start logging.',
+            S.diaryEmptyHint,
             textAlign: TextAlign.center,
             style: RemahTypography.label.copyWith(color: RemahColors.text64),
           ),
@@ -259,7 +260,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
         children: [
           Center(
             child: Text(
-              'Recent',
+              S.recent,
               style: RemahTypography.label.copyWith(color: RemahColors.text64),
             ),
           ),
@@ -298,7 +299,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 decoration: InputDecoration(
                   isDense: true,
                   border: InputBorder.none,
-                  hintText: 'What did you eat or do?',
+                  hintText: S.chatHint,
                   hintStyle: RemahTypography.body.copyWith(
                     color: RemahColors.onSurface72,
                   ),
