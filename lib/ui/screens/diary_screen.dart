@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/services/ai_provider_config.dart';
+import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/core/theme/remah_theme.dart';
@@ -170,6 +171,27 @@ class _DiaryScreenState extends State<DiaryScreen> {
     final raw = _inputController.text.trim();
     if (raw.isEmpty) return;
 
+    // 0. Check if input is an exercise / strength log (100% local, zero AI)
+    if (ExerciseParser.looksLikeExercise(raw)) {
+      final latestW = await _repo.getLatestWeight();
+      final bodyKg = latestW?.weightKg ?? 70.0;
+      final exercises = ExerciseParser.parse(raw, bodyWeightKg: bodyKg);
+      if (exercises.isNotEmpty) {
+        await _repo.createExerciseEntry(
+          entryDate: _dateKey,
+          rawText: raw,
+          exercises: exercises,
+        );
+        _inputController.clear();
+        setState(() {
+          _suggestions = [];
+          _statusBanner = null;
+        });
+        await _loadAll();
+        return;
+      }
+    }
+
     final parsedItems = FoodInputParser.parse(raw);
     if (parsedItems.isEmpty) return;
 
@@ -297,11 +319,48 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
         if (!mounted) return;
         if (remote != null) {
+          // If AI flagged a possible typo (e.g. "roti bondi" -> "Roti Bondy" / "Roti Bonti"),
+          // let user confirm the spelling before opening Review.
+          if (remote.didYouMean.isNotEmpty && mounted) {
+            final chosenName = await showTypoConfirmationSheet(
+              context,
+              typedQuery: parsed.query,
+              suggestions: remote.didYouMean,
+            );
+            if (chosenName == null) return;
+            if (chosenName.toLowerCase() != remote.name.toLowerCase()) {
+              remote = RemoteFoodResult(
+                name: chosenName,
+                source: remote.source,
+                sourceId: remote.sourceId,
+                isAiEstimate: remote.isAiEstimate,
+                kcalPer100g: remote.kcalPer100g,
+                carbsPer100g: remote.carbsPer100g,
+                proteinPer100g: remote.proteinPer100g,
+                fatPer100g: remote.fatPer100g,
+                fiberPer100g: remote.fiberPer100g,
+                sugarPer100g: remote.sugarPer100g,
+                sodiumMgPer100g: remote.sodiumMgPer100g,
+                vitaminsJson: remote.vitaminsJson,
+                mineralsJson: remote.mineralsJson,
+                benefitNote: remote.benefitNote,
+                defaultPortionLabel: remote.defaultPortionLabel,
+                defaultPortionGrams: remote.defaultPortionGrams,
+              );
+            }
+          }
+
+          final multipliedGrams = parsed.grams ??
+              (parsed.quantity != null && remote.defaultPortionGrams != null
+                  ? parsed.quantity! * remote.defaultPortionGrams!
+                  : null);
+
+          if (!mounted) return;
           final reviewed = await showReviewRemoteFoodSheet(
             context,
             repo: _repo,
             result: remote,
-            initialGrams: parsed.grams,
+            initialGrams: multipliedGrams,
           );
           if (reviewed == null) return;
           drafts.add(reviewed);
@@ -331,16 +390,18 @@ class _DiaryScreenState extends State<DiaryScreen> {
       double? grams = parsed.grams;
       String? portionLabel;
 
-      if (grams == null && parsed.unit != null) {
-        final matchedPortion = portions
-            .where((p) => p.label.toLowerCase().contains(parsed.unit!))
-            .firstOrNull;
+      if (grams == null && parsed.quantity != null && portions.isNotEmpty) {
+        final matchedPortion = parsed.unit != null
+            ? portions
+                .where((p) => p.label.toLowerCase().contains(parsed.unit!))
+                .firstOrNull
+            : portions.first;
         if (matchedPortion != null) {
-          final qty = parsed.quantity ?? 1.0;
+          final qty = parsed.quantity!;
           grams = matchedPortion.grams * qty;
           portionLabel = qty == 1
               ? matchedPortion.label
-              : '${qty == qty.roundToDouble() ? qty.round() : qty} ${parsed.unit}';
+              : '${qty == qty.roundToDouble() ? qty.round() : qty} × ${matchedPortion.label}';
         }
       }
 
@@ -491,11 +552,14 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
   DayTotals get _totals {
     double foodKcal = 0;
+    double exerciseKcal = 0;
     double carbs = 0;
     double protein = 0;
     double fat = 0;
     for (final e in _entries) {
-      if (e.entry.entryType == 'food') {
+      if (e.isExercise) {
+        exerciseKcal += e.totalExerciseKcal;
+      } else {
         foodKcal += e.totalKcal;
         carbs += e.totalCarbs;
         protein += e.totalProtein;
@@ -504,7 +568,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
     }
     return DayTotals(
       foodKcal: foodKcal,
-      exerciseKcal: 0,
+      exerciseKcal: exerciseKcal,
       carbsG: carbs,
       proteinG: protein,
       fatG: fat,
@@ -777,6 +841,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
   }
 
   Widget _buildEntryCard(DiaryEntryWithItems data, int kcalGoal) {
+    if (data.isExercise) {
+      return _buildExerciseCard(data);
+    }
     final timeStr = DateFormat('HH:mm').format(data.entry.loggedAt);
     final fiberText =
         data.totalFiber != null ? '${data.totalFiber!.toStringAsFixed(1)} g' : '-';
@@ -938,6 +1005,89 @@ class _DiaryScreenState extends State<DiaryScreen> {
                     style: RemahTypography.caption.copyWith(
                       color: RemahColors.accent,
                     ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExerciseCard(DiaryEntryWithItems data) {
+    final timeStr = DateFormat('HH:mm').format(data.entry.loggedAt);
+    final totalBurn = data.totalExerciseKcal.round();
+
+    return RemahSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  data.entry.rawText,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: RemahTypography.caption,
+                ),
+              ),
+              const SizedBox(width: 6),
+              // Always labeled "Estimate", never "AI estimate"
+              const RemahNutrientChip(label: 'Estimate'),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...data.exercises.map((ex) {
+            final isStrength = ex.category == 'strength';
+            final subtitle = isStrength
+                ? '${ex.weightKg != null ? '${ex.weightKg!.toStringAsFixed(ex.weightKg == ex.weightKg!.roundToDouble() ? 0 : 1)} kg · ' : ''}${ex.reps ?? 0} × ${ex.sets ?? 0}'
+                : '${ex.durationMinutes?.round() ?? 0} min';
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    isStrength
+                        ? Icons.fitness_center_rounded
+                        : Icons.directions_run_rounded,
+                    size: 18,
+                    color: RemahColors.accent,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(ex.exerciseName, style: RemahTypography.bodyStrong),
+                        Text(subtitle, style: RemahTypography.caption),
+                      ],
+                    ),
+                  ),
+                  RemahNutrientChip(
+                    label: '-${ex.estimatedKcal.round()} kcal',
+                    highlighted: true,
+                  ),
+                ],
+              ),
+            );
+          }),
+          const Divider(color: RemahColors.onSurface14),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                'Burned $totalBurn kcal · $timeStr',
+                style: RemahTypography.caption,
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: () => _deleteEntry(data.entry.id),
+                child: Text(
+                  'Delete',
+                  style: RemahTypography.caption.copyWith(
+                    color: RemahColors.accent,
                   ),
                 ),
               ),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remah/core/services/ai_provider_config.dart';
+import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -192,6 +193,48 @@ void main() {
     final after = await repo.getEntriesForDate('2026-12-29');
     expect(after.first.entry.status, 'ready');
     expect(after.first.totalKcal, 193);
+  });
+
+  test('ExerciseParser handles cardio and strength (MET * kg * hours)', () {
+    expect(
+      ExerciseParser.looksLikeExercise('30 mins running and 15 mins stretching'),
+      isTrue,
+    );
+    final cardio = ExerciseParser.parse(
+      '30 mins running and 15 mins stretching',
+      bodyWeightKg: 70,
+    );
+    expect(cardio.length, 2);
+    expect(cardio[0].durationMinutes, 30);
+    expect(cardio[0].estimatedKcal.round(), (9.8 * 70 * 0.5).round());
+    expect(cardio[1].durationMinutes, 15);
+
+    expect(ExerciseParser.looksLikeExercise('curls 6 kg 12x3'), isTrue);
+    final strength =
+        ExerciseParser.parse('curls 6 kg 12x3', bodyWeightKg: 70);
+    expect(strength.length, 1);
+    expect(strength.first.category, 'strength');
+    expect(strength.first.weightKg, 6);
+    expect(strength.first.reps, 12);
+    expect(strength.first.sets, 3);
+    expect(strength.first.estimatedKcal, greaterThan(0));
+  });
+
+  test('Weight CRUD and Water add/undo persist in SQLite', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final repo = VertigoRepository(db);
+
+    final id = await repo.addWeight(68.4);
+    expect((await repo.getLatestWeight())?.weightKg, 68.4);
+    await repo.deleteWeight(id);
+    expect(await repo.getWeights(), isEmpty);
+
+    await repo.addWaterGlass('2026-12-29');
+    await repo.addWaterGlass('2026-12-29');
+    expect(await repo.getWaterGlassesForDate('2026-12-29'), 2);
+    await repo.undoLastWaterGlass('2026-12-29');
+    expect(await repo.getWaterGlassesForDate('2026-12-29'), 1);
   });
 
   testWidgets('Vertigo shell renders all 5 tabs', (tester) async {

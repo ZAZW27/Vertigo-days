@@ -43,6 +43,7 @@ class RemoteFoodResult {
     this.benefitNote,
     this.defaultPortionLabel,
     this.defaultPortionGrams,
+    this.didYouMean = const [],
   });
 
   final String name;
@@ -61,6 +62,7 @@ class RemoteFoodResult {
   final String? benefitNote;
   final String? defaultPortionLabel;
   final double? defaultPortionGrams;
+  final List<String> didYouMean;
 }
 
 /// Online food lookup & dynamic AI model discovery service:
@@ -487,7 +489,8 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
   "minerals": {"Iron": "1.5 mg"} or null,
   "benefit_note": "1 short plain sentence of health benefit",
   "default_portion_label": "e.g. 1 piring or 1 potong",
-  "default_portion_grams": number or null
+  "default_portion_grams": number or null,
+  "did_you_mean": ["Corrected Name 1", "Corrected Name 2"] or null (ONLY if the user input looks like a typo or ambiguous brand spelling; otherwise null)
 }
 ''';
 
@@ -948,6 +951,14 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
     final name = (data['name'] ?? fallbackName).toString().trim();
     final vitamins = data['vitamins'];
     final minerals = data['minerals'];
+    final rawSuggestions = data['did_you_mean'];
+    final suggestions = <String>[];
+    if (rawSuggestions is List) {
+      for (final s in rawSuggestions) {
+        final str = s.toString().trim();
+        if (str.isNotEmpty) suggestions.add(str);
+      }
+    }
 
     return RemoteFoodResult(
       name: name.isEmpty ? fallbackName : name,
@@ -971,6 +982,7 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
       defaultPortionLabel: data['default_portion_label']?.toString().trim(),
       defaultPortionGrams:
           _validRange(_numOrNull(data['default_portion_grams']), 1, 2000),
+      didYouMean: suggestions,
     );
   }
 

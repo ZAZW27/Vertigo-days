@@ -344,6 +344,53 @@ class _AmountSheetBodyState extends State<_AmountSheetBody> {
   }
 }
 
+/// Typo confirmation sheet shown ONLY when the AI flags a possible typo or brand ambiguity
+/// (e.g. "roti bondi" -> "Roti Bondy", "Roti Bonti", or keep original spelling).
+Future<String?> showTypoConfirmationSheet(
+  BuildContext context, {
+  required String typedQuery,
+  required List<String> suggestions,
+}) {
+  final options = <String>[
+    ...suggestions.where((s) => s.toLowerCase() != typedQuery.toLowerCase()),
+  ];
+  return showModalBottomSheet<String>(
+    context: context,
+    builder: (context) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Did you mean...?',
+            style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Pick the right spelling for "$typedQuery", or keep your original wording.',
+            style: RemahTypography.label,
+          ),
+          const SizedBox(height: 12),
+          ...options.map(
+            (opt) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: RemahPrimaryButton(
+                label: opt,
+                onPressed: () => Navigator.of(context).pop(opt),
+              ),
+            ),
+          ),
+          RemahSecondaryButton(
+            label: 'Keep "$typedQuery"',
+            onPressed: () => Navigator.of(context).pop(typedQuery),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// Screen 11 (online variant picker): lets user pick from Open Food Facts matches
 /// without auto-renaming their generic query (e.g. "ikan bakar" vs "Perencah Ikan Bakar").
 Future<RemoteFoodResult?> showRemoteVariantPickerSheet(

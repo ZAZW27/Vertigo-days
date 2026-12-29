@@ -1,11 +1,22 @@
 import 'package:drift/drift.dart';
+import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/data/db/app_database.dart';
 
 class DiaryEntryWithItems {
-  const DiaryEntryWithItems({required this.entry, required this.items});
+  const DiaryEntryWithItems({
+    required this.entry,
+    required this.items,
+    this.exercises = const [],
+  });
 
   final Entry entry;
   final List<EntryItem> items;
+  final List<ExerciseSet> exercises;
+
+  bool get isExercise => entry.entryType == 'exercise';
+
+  double get totalExerciseKcal =>
+      exercises.fold(0.0, (sum, e) => sum + e.estimatedKcal);
 
   double get totalKcal => items
       .where((i) => i.itemStatus == 'ready')
@@ -472,9 +483,46 @@ class VertigoRepository {
       final items = await (db.select(db.entryItems)
             ..where((t) => t.entryId.equals(entry.id)))
           .get();
-      results.add(DiaryEntryWithItems(entry: entry, items: items));
+      final exRows = await (db.select(db.exerciseSets)
+            ..where((t) => t.entryId.equals(entry.id)))
+          .get();
+      results.add(
+        DiaryEntryWithItems(entry: entry, items: items, exercises: exRows),
+      );
     }
     return results;
+  }
+
+  Future<int> createExerciseEntry({
+    required String entryDate,
+    required String rawText,
+    required List<ParsedExerciseItem> exercises,
+  }) async {
+    final entryId = await db.into(db.entries).insert(
+          EntriesCompanion.insert(
+            entryDate: entryDate,
+            rawText: rawText,
+            entryType: const Value('exercise'),
+            status: const Value('ready'),
+            isAiEstimate: const Value(false),
+          ),
+        );
+    for (final ex in exercises) {
+      await db.into(db.exerciseSets).insert(
+            ExerciseSetsCompanion.insert(
+              entryId: entryId,
+              exerciseName: ex.exerciseName,
+              category: Value(ex.category),
+              durationMinutes: Value(ex.durationMinutes),
+              weightKg: Value(ex.weightKg),
+              sets: Value(ex.sets),
+              reps: Value(ex.reps),
+              metValue: ex.metValue,
+              estimatedKcal: ex.estimatedKcal,
+            ),
+          );
+    }
+    return entryId;
   }
 
   Future<Map<String, String>> getDailySummaryLabels({
@@ -517,7 +565,7 @@ class VertigoRepository {
     return rows.map((r) => r.read<String>('d')).toSet();
   }
 
-  // --- Water (quick hook for Diary water card) ---
+  // --- Water ---
 
   Future<int> getWaterGlassesForDate(String date) async {
     final rows = await (db.select(db.waterLogs)
@@ -530,5 +578,88 @@ class VertigoRepository {
     await db.into(db.waterLogs).insert(
           WaterLogsCompanion.insert(logDate: date, glasses: const Value(1)),
         );
+  }
+
+  Future<void> undoLastWaterGlass(String date) async {
+    final last = await (db.select(db.waterLogs)
+          ..where((t) => t.logDate.equals(date))
+          ..orderBy([(t) => OrderingTerm.desc(t.id)])
+          ..limit(1))
+        .getSingleOrNull();
+    if (last != null) {
+      await (db.delete(db.waterLogs)..where((t) => t.id.equals(last.id))).go();
+    }
+  }
+
+  // --- Weights ---
+
+  Future<List<Weight>> getWeights() {
+    return (db.select(db.weights)
+          ..orderBy([(t) => OrderingTerm.desc(t.recordedAt)]))
+        .get();
+  }
+
+  Future<Weight?> getLatestWeight() {
+    return (db.select(db.weights)
+          ..orderBy([(t) => OrderingTerm.desc(t.recordedAt)])
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Future<int> addWeight(double weightKg, {DateTime? recordedAt}) {
+    return db.into(db.weights).insert(
+          WeightsCompanion.insert(
+            weightKg: weightKg,
+            recordedAt: recordedAt != null
+                ? Value(recordedAt)
+                : const Value.absent(),
+          ),
+        );
+  }
+
+  Future<void> updateWeight(int id, double weightKg, DateTime recordedAt) async {
+    await (db.update(db.weights)..where((t) => t.id.equals(id))).write(
+      WeightsCompanion(
+        weightKg: Value(weightKg),
+        recordedAt: Value(recordedAt),
+      ),
+    );
+  }
+
+  Future<void> deleteWeight(int id) async {
+    await (db.delete(db.weights)..where((t) => t.id.equals(id))).go();
+  }
+
+  // --- Weekly Summary ---
+
+  Future<List<({String date, double kcal, double carbs, double protein, double fat})>>
+      getDailyTotalsRange(String startDate, String endDate) async {
+    final rows = await db.customSelect('''
+      SELECT e.entry_date AS d,
+             COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.kcal ELSE 0 END), 0) AS kcal,
+             COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.carbs ELSE 0 END), 0) AS carbs,
+             COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.protein ELSE 0 END), 0) AS protein,
+             COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.fat ELSE 0 END), 0) AS fat
+      FROM entries e
+      LEFT JOIN entry_items ei ON ei.entry_id = e.id
+      WHERE e.entry_type = 'food' AND e.entry_date >= ? AND e.entry_date <= ?
+      GROUP BY e.entry_date
+      ORDER BY e.entry_date ASC
+    ''', variables: [
+      Variable.withString(startDate),
+      Variable.withString(endDate),
+    ]).get();
+
+    return rows
+        .map(
+          (r) => (
+            date: r.read<String>('d'),
+            kcal: r.read<double>('kcal'),
+            carbs: r.read<double>('carbs'),
+            protein: r.read<double>('protein'),
+            fat: r.read<double>('fat'),
+          ),
+        )
+        .toList();
   }
 }

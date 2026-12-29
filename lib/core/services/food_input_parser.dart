@@ -1,10 +1,7 @@
 /// Parses free-form food input (English & Indonesian) into individual item specs.
 ///
-/// Example:
-///   "yogurt 150g, 2 butir telur rebus dan 1 sdm madu"
-///   -> [ParsedFoodItem(name: "yogurt", grams: 150),
-///       ParsedFoodItem(name: "telur rebus", quantity: 2, unit: "butir"),
-///       ParsedFoodItem(name: "madu", quantity: 1, unit: "sdm")]
+/// Keeps "dengan" as a separator so "2 roti bondy bakar dengan keju" logs as
+/// ONE meal card with 2 items, and parses bare leading counts like "2 roti...".
 class ParsedFoodItem {
   const ParsedFoodItem({
     required this.rawSegment,
@@ -36,8 +33,12 @@ abstract final class FoodInputParser {
 
   static final RegExp _portionRegex = RegExp(
     r'(\d+(?:[.,]\d+)?|a|an|sebuah|seporsi|sepiring|sepotong|segelas|sesendok)\s*'
-    r'(piring|mangkuk|mangkok|porsi|potong|butir|sdm|sdt|spoon|tbsp|tsp|gelas|cup|cups|slice|slices|bowl|piece|pieces|buah|bungkus|biji)\b',
+    r'(piring|mangkuk|mangkok|porsi|potong|lembar|butir|sdm|sdt|spoon|tbsp|tsp|gelas|cup|cups|slice|slices|bowl|piece|pieces|buah|bungkus|biji)\b',
     caseSensitive: false,
+  );
+
+  static final RegExp _leadingCountRegex = RegExp(
+    r'^(\d+(?:[.,]\d+)?)\s+(.+)$',
   );
 
   static List<ParsedFoodItem> parse(String input) {
@@ -47,7 +48,10 @@ abstract final class FoodInputParser {
         .where((s) => s.isNotEmpty)
         .toList();
 
-    return segments.map(_parseSegment).where((i) => i.query.isNotEmpty).toList();
+    return segments
+        .map(_parseSegment)
+        .where((i) => i.query.isNotEmpty)
+        .toList();
   }
 
   static ParsedFoodItem _parseSegment(String segment) {
@@ -68,10 +72,16 @@ abstract final class FoodInputParser {
         unit = _normalizeUnit(portionMatch.group(2)!.toLowerCase());
         working =
             working.replaceRange(portionMatch.start, portionMatch.end, ' ');
+      } else {
+        // Bare leading count like "2 roti bondy"
+        final leadMatch = _leadingCountRegex.firstMatch(working.trim());
+        if (leadMatch != null) {
+          quantity = double.tryParse(leadMatch.group(1)!.replaceAll(',', '.'));
+          working = leadMatch.group(2)!.trim();
+        }
       }
     }
 
-    // Remove filler words like "of", "a", "an"
     working = working
         .replaceAll(RegExp(r'\b(of|a|an)\b', caseSensitive: false), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
@@ -92,7 +102,7 @@ abstract final class FoodInputParser {
       'spoon' || 'tbsp' => 'sdm',
       'tsp' => 'sdt',
       'cup' || 'cups' => 'gelas',
-      'slice' || 'slices' || 'piece' || 'pieces' => 'potong',
+      'slice' || 'slices' || 'piece' || 'pieces' || 'lembar' => 'potong',
       'bowl' => 'mangkuk',
       _ => raw,
     };
