@@ -468,128 +468,120 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                     ),
                   ),
 
-                  // Top-left header: morphs from stacked (Wheel) to compact horizontal bar (Row)
+                  // Top-left header elements: 100% continuous glide (zero mid-scroll swap!)
+                  // 1. Drop-cap date title ("Today," / "Hari ini,")
                   Positioned(
-                    left: 16,
-                    top: lerpDouble(16.0, 8.0, curvedT)!,
-                    right: rightReserved,
-                    child: t < 0.5
-                        ? Opacity(
-                            opacity: (1.0 - (t * 1.4).clamp(0.0, 1.0))
-                                .clamp(0.25, 1.0),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                RemahTapScale(
-                                  onTap: widget.onOpenCalendar,
-                                  haptic: true,
-                                  child: Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(vertical: 2),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        RemahFadeSlideSwitcher(
-                                          vertical: true,
-                                          child: KeyedSubtree(
-                                            key: ValueKey(
-                                              _primaryTitle(activeDate),
-                                            ),
-                                            child: _buildDropCapTitle(
-                                              _primaryTitle(activeDate),
-                                              t: t,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                monthYear,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: RemahTypography.label
-                                                    .copyWith(
-                                                  fontSize: 12,
-                                                  color: RemahColors.text64,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ),
-                                            const Icon(
-                                              Icons.keyboard_arrow_down_rounded,
-                                              size: 16,
-                                              color: RemahColors.text64,
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                _buildTodayOrDatePill(
-                                  activeOffset: activeOffset,
-                                  activeDate: activeDate,
-                                ),
-                              ],
+                    left: 16.0,
+                    top: lerpDouble(18.0, 12.0, curvedT)!,
+                    child: RemahTapScale(
+                      onTap: widget.onOpenCalendar,
+                      haptic: true,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: lerpDouble(
+                            88.0,
+                            ((width - rightReserved - 16) * 0.36)
+                                .clamp(56.0, 78.0),
+                            curvedT,
+                          )!,
+                        ),
+                        child: RemahFadeSlideSwitcher(
+                          vertical: true,
+                          child: KeyedSubtree(
+                            key: ValueKey(_primaryTitle(activeDate)),
+                            child: _buildDropCapTitle(
+                              _primaryTitle(activeDate),
+                              t: curvedT,
                             ),
-                          )
-                        : Opacity(
-                            opacity: ((t - 0.45) / 0.35).clamp(0.0, 1.0),
-                            child: SizedBox(
-                              height: 36,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // 2. Month & year ("Dec 2026") gliding from under title -> beside title
+                  Builder(
+                    builder: (context) {
+                      final availW = width - rightReserved - 16.0;
+                      final titleSlot = (availW * 0.36).clamp(56.0, 78.0);
+                      final rowMonthLeft = 16.0 + titleSlot + 4.0;
+                      final hideMonthInTightRow = availW < 210.0;
+                      final monthOpacity = hideMonthInTightRow
+                          ? (1.0 - curvedT * 1.4).clamp(0.0, 1.0)
+                          : 1.0;
+                      return Positioned(
+                        left: lerpDouble(16.0, rowMonthLeft, curvedT)!,
+                        top: lerpDouble(46.0, 16.5, curvedT)!,
+                        child: Opacity(
+                          opacity: monthOpacity,
+                          child: IgnorePointer(
+                            ignoring: monthOpacity < 0.1,
+                            child: RemahTapScale(
+                              onTap: widget.onOpenCalendar,
+                              haptic: true,
                               child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Flexible(
-                                    child: RemahTapScale(
-                                      onTap: widget.onOpenCalendar,
-                                      haptic: true,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.baseline,
-                                        textBaseline: TextBaseline.alphabetic,
-                                        children: [
-                                          Flexible(
-                                            child: _buildDropCapTitle(
-                                              _primaryTitle(activeDate),
-                                              t: 1.0,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Flexible(
-                                            child: Text(
-                                              monthYear,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: RemahTypography.caption
-                                                  .copyWith(
-                                                fontSize: 11.5,
-                                                color: RemahColors.text64,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                  Text(
+                                    monthYear,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: RemahTypography.label.copyWith(
+                                      fontSize:
+                                          lerpDouble(12.0, 11.5, curvedT)!,
+                                      color: RemahColors.text64,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  _buildTodayOrDatePill(
-                                    activeOffset: activeOffset,
-                                    activeDate: activeDate,
+                                  Opacity(
+                                    opacity: (1.0 - curvedT).clamp(0.0, 1.0),
+                                    child: const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 16,
+                                      color: RemahColors.text64,
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
                           ),
+                        ),
+                      );
+                    },
+                  ),
+
+                  // 3. Today / Date pill gliding continuously into the top bar
+                  Builder(
+                    builder: (context) {
+                      final availW = width - rightReserved - 16.0;
+                      final titleSlot = (availW * 0.36).clamp(56.0, 78.0);
+                      final hideMonthInTightRow = availW < 210.0;
+                      final rowPillLeft = hideMonthInTightRow
+                          ? (16.0 + titleSlot + 8.0)
+                          : (16.0 + titleSlot + 68.0)
+                              .clamp(120.0, width - rightReserved - 70.0);
+                      return Positioned(
+                        left: lerpDouble(16.0, rowPillLeft, curvedT)!,
+                        top: lerpDouble(70.0, 11.0, curvedT)!,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: (width -
+                                    rightReserved -
+                                    lerpDouble(16.0, rowPillLeft, curvedT)! -
+                                    4)
+                                .clamp(56.0, 110.0),
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: _buildTodayOrDatePill(
+                              activeOffset: activeOffset,
+                              activeDate: activeDate,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
 
                   // Top-right action buttons: glide smoothly from vertical stack -> horizontal row
