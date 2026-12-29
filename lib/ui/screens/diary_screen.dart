@@ -34,6 +34,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   final _scrollController = ScrollController();
   bool _snappingHeader = false;
   bool _hasText = false;
+  bool _submitting = false;
   bool _lookingUpOnline = false;
   bool _lookupCancelled = false;
   String? _statusBanner;
@@ -200,8 +201,23 @@ class _DiaryScreenState extends State<DiaryScreen> {
   }
 
   Future<void> _submitInput() async {
+    if (_submitting) return;
     final raw = _inputController.text.trim();
     if (raw.isEmpty) return;
+    setState(() => _submitting = true);
+    try {
+      await _submitInputInternal(raw);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _lookingUpOnline = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _submitInputInternal(String raw) async {
 
     // 0. Check if input is exercise, food, or ambiguous (100% local, zero AI)
     var intent = ExerciseParser.classifyIntent(raw);
@@ -1408,7 +1424,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 minLines: 1,
                 maxLines: 3,
                 textInputAction: TextInputAction.send,
-                onSubmitted: (_) => _submitInput(),
+                enabled: !_submitting,
+                onSubmitted: _submitting ? null : (_) => _submitInput(),
                 style:
                     RemahTypography.body.copyWith(color: RemahColors.onSurface),
                 cursorColor: RemahColors.accent,
@@ -1440,7 +1457,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
               ),
             ),
             RemahTapScale(
-              onTap: _hasText ? _submitInput : null,
+              onTap: (_hasText && !_submitting) ? _submitInput : null,
               haptic: true,
               scale: 0.92,
               child: AnimatedContainer(
@@ -1449,16 +1466,28 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: _hasText
+                  color: (_hasText && !_submitting)
                       ? RemahColors.accent
                       : RemahColors.onSurface10,
                   borderRadius: BorderRadius.circular(22),
                 ),
-                child: Icon(
-                  Icons.arrow_upward_rounded,
-                  size: 22,
-                  color: _hasText ? RemahColors.text : RemahColors.onSurface40,
-                ),
+                alignment: Alignment.center,
+                child: _submitting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: RemahColors.accent,
+                        ),
+                      )
+                    : Icon(
+                        Icons.arrow_upward_rounded,
+                        size: 22,
+                        color: _hasText
+                            ? RemahColors.text
+                            : RemahColors.onSurface40,
+                      ),
               ),
             ),
           ],
