@@ -26,6 +26,28 @@ void main() {
     expect(items[2].query, 'madu');
     expect(items[2].quantity, 1);
     expect(items[2].unit, 'sdm');
+
+    // Indonesian conversational phrasing + fractions ("seperempat ... 1 liter" -> 250g)
+    final milk = FoodInputParser.parse(
+      'kayaknya aku baru aja minum seperempat susu ultramilk coklat 1 liter deh',
+    );
+    expect(milk.length, 1);
+    expect(milk.first.query, 'susu ultramilk coklat');
+    expect(milk.first.grams, 250);
+
+    // Other fraction forms
+    final halfRice = FoodInputParser.parse('setengah piring nasi putih');
+    expect(halfRice.first.query, 'nasi putih');
+    expect(halfRice.first.quantity, 0.5);
+    expect(halfRice.first.unit, 'piring');
+
+    final quarterLiter = FoodInputParser.parse('1/4 liter susu');
+    expect(quarterLiter.first.query, 'susu');
+    expect(quarterLiter.first.grams, 250);
+
+    final halfCoke = FoodInputParser.parse('i just drank half of a 500ml coke');
+    expect(halfCoke.first.query, 'coke');
+    expect(halfCoke.first.grams, 250);
   });
 
   test('FTS5 autocomplete, vague variants, and snapshot-safe diary logging',

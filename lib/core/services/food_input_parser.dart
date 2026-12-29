@@ -27,19 +27,77 @@ abstract final class FoodInputParser {
   );
 
   static final RegExp _gramsRegex = RegExp(
-    r'(\d+(?:[.,]\d+)?)\s*(?:g|gr|gram|grams|ml|mililiter|milliliter|milliliters|liter|litre)\b',
+    r'(\d+(?:[.,]\d+)?)\s*(kg|kilogram|kilograms|g|gr|gram|grams|ml|mililiter|milliliter|milliliters|liter|litre|l)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _bareLargeUnitRegex = RegExp(
+    r'\b(kg|kilogram|kilograms|liter|litre)\b',
     caseSensitive: false,
   );
 
   static final RegExp _portionRegex = RegExp(
     r'(\d+(?:[.,]\d+)?|a|an|sebuah|seporsi|sepiring|sepotong|segelas|sesendok)\s*'
-    r'(piring|mangkuk|mangkok|porsi|potong|lembar|butir|sdm|sdt|spoon|tbsp|tsp|gelas|cup|cups|slice|slices|bowl|piece|pieces|buah|bungkus|biji)\b',
+    r'(piring|mangkuk|mangkok|porsi|potong|lembar|butir|sdm|sdt|spoon|tbsp|tsp|gelas|cup|cups|slice|slices|bowl|piece|pieces|buah|bungkus|biji|keping|saset|sachet|botol|kotak)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _barePortionUnitRegex = RegExp(
+    r'\b(piring|mangkuk|mangkok|porsi|potong|lembar|butir|sdm|sdt|spoon|tbsp|tsp|gelas|cup|cups|slice|slices|bowl|piece|pieces|buah|bungkus|biji|keping|saset|sachet|botol|kotak)\b',
     caseSensitive: false,
   );
 
   static final RegExp _leadingCountRegex = RegExp(
     r'^(\d+(?:[.,]\d+)?)\s+(.+)$',
   );
+
+  static final RegExp _slashFractionRegex = RegExp(
+    r'(?<!\d)(\d+)\s*/\s*(\d+)(?!\d)',
+  );
+
+  static final List<(RegExp, double)> _wordFractions = [
+    (RegExp(r'\b(tiga\s+perempat|three[\s-]+quarters?)\b', caseSensitive: false), 0.75),
+    (RegExp(r'\b(dua\s+pertiga|two[\s-]+thirds?)\b', caseSensitive: false), 2.0 / 3.0),
+    (RegExp(r'\b(seperempat|a\s+quarter|one\s+quarter|quarter)\b', caseSensitive: false), 0.25),
+    (RegExp(r'\b(setengah|separuh|separo|a\s+half|one\s+half|half)\b', caseSensitive: false), 0.5),
+    (RegExp(r'\b(sepertiga|a\s+third|one\s+third)\b', caseSensitive: false), 1.0 / 3.0),
+    (RegExp(r'\b(seperlima|one\s+fifth)\b', caseSensitive: false), 0.2),
+    (RegExp(r'\b(seperdelapan|one\s+eighth)\b', caseSensitive: false), 0.125),
+    (RegExp(r'¼'), 0.25),
+    (RegExp(r'½'), 0.5),
+    (RegExp(r'¾'), 0.75),
+    (RegExp(r'⅓'), 1.0 / 3.0),
+    (RegExp(r'⅔'), 2.0 / 3.0),
+  ];
+
+  static final RegExp _leadingFillerRegex = RegExp(
+    r'^(?:'
+    r'kayaknya|kayanya|sepertinya|rasanya|mungkin|tadi|barusan|baru\s+aja|baru\s+saja|'
+    r'aku|saya|gue|gw|habis|abis|udah|sudah|baru|lagi|'
+    r'makan|minum|mengkonsumsi|konsumsi|nyemil|ngemil|'
+    r'i\s+think\s+i|i\s+just|i\s+ate|i\s+drank|i\s+had|just\s+ate|just\s+drank|just\s+had|'
+    r'ate|drank|had|eating|drinking|i'
+    r')\b[\s,]*',
+    caseSensitive: false,
+  );
+
+  static final RegExp _trailingFillerRegex = RegExp(
+    r'[\s,]*(?:\b(?:deh|sih|dong|ya|yah|nih|tuh|kok|lah|aja|saja|doang|tadi|barusan|kayaknya|kayanya|please|thanks)\b|[.!?])+$',
+    caseSensitive: false,
+  );
+
+  static String _stripConversationalFillers(String text) {
+    var out = text.trim();
+    // Repeatedly strip leading conversational words (e.g. "kayaknya aku baru aja minum ...")
+    while (true) {
+      final next = out.replaceFirst(_leadingFillerRegex, '').trim();
+      if (next == out || next.isEmpty) break;
+      out = next;
+    }
+    // Strip trailing filler particles ("... deh", "... aja", etc.)
+    out = out.replaceFirst(_trailingFillerRegex, '').trim();
+    return out;
+  }
 
   static List<ParsedFoodItem> parse(String input) {
     final segments = input
@@ -55,44 +113,92 @@ abstract final class FoodInputParser {
   }
 
   static ParsedFoodItem _parseSegment(String segment) {
-    var working = segment;
+    var working = _stripConversationalFillers(segment);
     double? grams;
     double? quantity;
     String? unit;
+    double? fraction;
 
+    // 1. Detect fraction words or slash fractions (e.g. "seperempat", "setengah", "1/4", "half")
+    for (final (pattern, value) in _wordFractions) {
+      final m = pattern.firstMatch(working);
+      if (m != null) {
+        fraction = value;
+        working = working.replaceRange(m.start, m.end, ' ');
+        break;
+      }
+    }
+    if (fraction == null) {
+      final slashMatch = _slashFractionRegex.firstMatch(working);
+      if (slashMatch != null) {
+        final numVal = double.tryParse(slashMatch.group(1)!);
+        final denVal = double.tryParse(slashMatch.group(2)!);
+        if (numVal != null && denVal != null && denVal > 0 && numVal > 0) {
+          fraction = numVal / denVal;
+          working = working.replaceRange(slashMatch.start, slashMatch.end, ' ');
+        }
+      }
+    }
+
+    // 2. Detect explicit grams / ml / liter / kg
     final gramsMatch = _gramsRegex.firstMatch(working);
     if (gramsMatch != null) {
       final rawNum =
           double.tryParse(gramsMatch.group(1)!.replaceAll(',', '.'));
-      final fullUnit = gramsMatch.group(0)!.toLowerCase();
-      final isLiter =
-          (fullUnit.contains('liter') || fullUnit.contains('litre')) &&
-              !fullUnit.contains('mili') &&
-              !fullUnit.contains('milli');
-      grams = rawNum != null ? (isLiter ? rawNum * 1000.0 : rawNum) : null;
+      final unitStr = gramsMatch.group(2)!.toLowerCase();
+      final isThousandUnit = unitStr == 'l' ||
+          unitStr == 'liter' ||
+          unitStr == 'litre' ||
+          unitStr == 'kg' ||
+          unitStr == 'kilogram' ||
+          unitStr == 'kilograms';
+      if (rawNum != null) {
+        final baseGrams = isThousandUnit ? rawNum * 1000.0 : rawNum;
+        grams = fraction != null ? baseGrams * fraction : baseGrams;
+      }
       working = working.replaceRange(gramsMatch.start, gramsMatch.end, ' ');
+    } else if (fraction != null && _bareLargeUnitRegex.hasMatch(working)) {
+      // e.g. "setengah liter susu" or "1/4 kg ayam"
+      final bareUnit = _bareLargeUnitRegex.firstMatch(working)!;
+      grams = fraction * 1000.0;
+      working = working.replaceRange(bareUnit.start, bareUnit.end, ' ');
     } else {
       final portionMatch = _portionRegex.firstMatch(working);
       if (portionMatch != null) {
         final rawQty = portionMatch.group(1)!.toLowerCase();
-        quantity = double.tryParse(rawQty.replaceAll(',', '.')) ?? 1.0;
+        final baseQty = double.tryParse(rawQty.replaceAll(',', '.')) ?? 1.0;
+        quantity = fraction != null ? baseQty * fraction : baseQty;
         unit = _normalizeUnit(portionMatch.group(2)!.toLowerCase());
         working =
             working.replaceRange(portionMatch.start, portionMatch.end, ' ');
+      } else if (fraction != null && _barePortionUnitRegex.hasMatch(working)) {
+        // e.g. "setengah piring nasi" or "seperempat botol susu"
+        final barePortion = _barePortionUnitRegex.firstMatch(working)!;
+        quantity = fraction;
+        unit = _normalizeUnit(barePortion.group(1)!.toLowerCase());
+        working = working.replaceRange(barePortion.start, barePortion.end, ' ');
       } else {
         // Bare leading count like "2 roti bondy"
         final leadMatch = _leadingCountRegex.firstMatch(working.trim());
         if (leadMatch != null) {
-          quantity = double.tryParse(leadMatch.group(1)!.replaceAll(',', '.'));
+          final baseQty =
+              double.tryParse(leadMatch.group(1)!.replaceAll(',', '.'));
+          quantity = (baseQty != null && fraction != null)
+              ? baseQty * fraction
+              : baseQty;
           working = leadMatch.group(2)!.trim();
+        } else if (fraction != null) {
+          // Fraction of default portion, e.g. "setengah martabak"
+          quantity = fraction;
         }
       }
     }
 
     working = working
-        .replaceAll(RegExp(r'\b(of|a|an)\b', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\b(of|a|an|dari)\b', caseSensitive: false), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+    working = _stripConversationalFillers(working);
 
     return ParsedFoodItem(
       rawSegment: segment,
