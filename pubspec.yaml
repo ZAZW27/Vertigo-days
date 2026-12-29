@@ -29,6 +29,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/body_figures/
+    - assets/tutorial/
   fonts:
     - family: Plus Jakarta Sans
       fonts:

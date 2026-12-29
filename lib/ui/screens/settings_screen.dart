@@ -11,6 +11,7 @@ import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/screens/body_detail_screen.dart';
 import 'package:remah/ui/screens/first_launch_screen.dart';
 import 'package:remah/ui/screens/sub_screens.dart';
+import 'package:remah/ui/widgets/api_key_tutorial_modal.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -438,11 +439,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: RemahTypography.bodyStrong,
                               ),
                             ),
-                            if (_aiConfig.hasKey)
+                            RemahTapScale(
+                              onTap: () => showApiKeyTutorialModal(context),
+                              haptic: true,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: RemahColors.onSurface14,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.help_outline_rounded,
+                                      size: 13,
+                                      color: RemahColors.accent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Guide',
+                                      style: RemahTypography.caption.copyWith(
+                                        color: RemahColors.onSurface,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (_aiConfig.hasKey) ...[
+                              const SizedBox(width: 6),
                               RemahNutrientChip(
                                 label: _aiConfig.providerDisplayName,
                                 highlighted: true,
                               ),
+                            ],
                           ],
                         ),
                         const SizedBox(height: 10),
