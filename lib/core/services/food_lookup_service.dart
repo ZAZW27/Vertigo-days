@@ -118,13 +118,22 @@ class FoodLookupService {
     return tokens.every(normalizedName.contains);
   }
 
-  Future<RemoteFoodResult?> searchOpenFoodFacts(String query) async {
+  /// Checks if an Open Food Facts product name is an exact match for the query.
+  static bool isExactProductMatch(String query, String productName) {
+    final q = query.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+    final p = productName.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+    return q == p;
+  }
+
+  /// Returns up to 5 matching Open Food Facts products (no AI tokens).
+  Future<List<RemoteFoodResult>> searchOpenFoodFactsCandidates(
+      String query) async {
     final uri = Uri.https('world.openfoodfacts.org', '/cgi/search.pl', {
       'search_terms': query,
       'search_simple': '1',
       'action': 'process',
       'json': '1',
-      'page_size': '8',
+      'page_size': '10',
       'fields': 'code,product_name,nutriments,serving_size',
     });
 
@@ -140,15 +149,18 @@ class FoodLookupService {
         'You appear to be offline.',
       );
     } on TimeoutException {
-      return null;
+      return [];
     }
 
-    if (response.statusCode != 200) return null;
+    if (response.statusCode != 200) return [];
 
     final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) return null;
+    if (decoded is! Map<String, dynamic>) return [];
     final products = decoded['products'];
-    if (products is! List || products.isEmpty) return null;
+    if (products is! List || products.isEmpty) return [];
+
+    final results = <RemoteFoodResult>[];
+    final seenNames = <String>{};
 
     for (final raw in products) {
       if (raw is! Map) continue;
@@ -156,6 +168,8 @@ class FoodLookupService {
       final nutriments = raw['nutriments'];
       if (name.isEmpty || nutriments is! Map) continue;
       if (!matchesProductName(query, name)) continue;
+      final lowerName = name.toLowerCase();
+      if (seenNames.contains(lowerName)) continue;
 
       final kcal = _numOrNull(nutriments['energy-kcal_100g']);
       final carbs = _numOrNull(nutriments['carbohydrates_100g']);
@@ -165,23 +179,34 @@ class FoodLookupService {
         continue;
       }
 
+      seenNames.add(lowerName);
       final sodiumG = _numOrNull(nutriments['sodium_100g']);
-      return RemoteFoodResult(
-        name: name,
-        source: 'open_food_facts',
-        sourceId: raw['code']?.toString(),
-        isAiEstimate: false,
-        kcalPer100g: _validRange(kcal, 0, 1000),
-        carbsPer100g: _validRange(carbs, 0, 100),
-        proteinPer100g: _validRange(protein, 0, 100),
-        fatPer100g: _validRange(fat, 0, 100),
-        fiberPer100g: _validRange(_numOrNull(nutriments['fiber_100g']), 0, 100),
-        sugarPer100g: _validRange(_numOrNull(nutriments['sugars_100g']), 0, 100),
-        sodiumMgPer100g:
-            sodiumG != null ? _validRange(sodiumG * 1000, 0, 50000) : null,
+      results.add(
+        RemoteFoodResult(
+          name: name,
+          source: 'open_food_facts',
+          sourceId: raw['code']?.toString(),
+          isAiEstimate: false,
+          kcalPer100g: _validRange(kcal, 0, 1000),
+          carbsPer100g: _validRange(carbs, 0, 100),
+          proteinPer100g: _validRange(protein, 0, 100),
+          fatPer100g: _validRange(fat, 0, 100),
+          fiberPer100g:
+              _validRange(_numOrNull(nutriments['fiber_100g']), 0, 100),
+          sugarPer100g:
+              _validRange(_numOrNull(nutriments['sugars_100g']), 0, 100),
+          sodiumMgPer100g:
+              sodiumG != null ? _validRange(sodiumG * 1000, 0, 50000) : null,
+        ),
       );
+      if (results.length >= 5) break;
     }
-    return null;
+    return results;
+  }
+
+  Future<RemoteFoodResult?> searchOpenFoodFacts(String query) async {
+    final list = await searchOpenFoodFactsCandidates(query);
+    return list.isEmpty ? null : list.first;
   }
 
   /// Builds the right Gemini REST endpoint for either:

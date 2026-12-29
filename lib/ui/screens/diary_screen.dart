@@ -207,7 +207,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
         }
       }
 
-      // 3. Unknown locally -> try Open Food Facts -> Gemini (or offline/error -> keep text & offer retry/pending)
+      // 3. Unknown locally -> check Open Food Facts candidates first;
+      //    if only packaged/different names match (e.g. "ikan bakar" -> "Perencah Ikan Bakar"),
+      //    ask "Want something specific?" before changing the name; No -> Gemini generic estimate.
       if (chosenFood == null) {
         final settings = await widget.db.getSettings();
         final apiKey = await _keyStore.getGeminiApiKey();
@@ -222,11 +224,57 @@ class _DiaryScreenState extends State<DiaryScreen> {
         bool isNetworkOrQuota = false;
 
         try {
-          remote = await _lookupService.lookupOnline(
-            query: parsed.query,
-            geminiApiKey: apiKey,
-            geminiModel: settings.geminiModel,
-          );
+          final offCandidates =
+              await _lookupService.searchOpenFoodFactsCandidates(parsed.query);
+
+          if (mounted) {
+            setState(() {
+              _lookingUpOnline = false;
+              _statusBanner = null;
+            });
+          }
+
+          if (offCandidates.isNotEmpty) {
+            final exact = offCandidates
+                .where((c) =>
+                    FoodLookupService.isExactProductMatch(parsed.query, c.name))
+                .firstOrNull;
+            if (exact != null) {
+              remote = exact;
+            } else if (mounted) {
+              final wantSpecific =
+                  await showVagueFoodSheet(context, query: parsed.query);
+              if (wantSpecific == null) return; // cancelled
+              if (wantSpecific && mounted) {
+                remote = await showRemoteVariantPickerSheet(
+                  context,
+                  title: parsed.query,
+                  candidates: offCandidates,
+                );
+              }
+            }
+          }
+
+          // If user chose generic ("No") or OFF had no matches -> Gemini fallback
+          if (remote == null) {
+            if (apiKey == null || apiKey.trim().isEmpty) {
+              lookupError =
+                  'No exact Open Food Facts match, and no Gemini API key is set in Settings.';
+            } else {
+              if (mounted) {
+                setState(() {
+                  _lookingUpOnline = true;
+                  _statusBanner =
+                      'Estimating "${parsed.query}" with Gemini...';
+                });
+              }
+              remote = await _lookupService.lookupWithGemini(
+                query: parsed.query,
+                apiKey: apiKey,
+                model: settings.geminiModel,
+              );
+            }
+          }
         } on FoodLookupException catch (e) {
           lookupError = e.message;
           isNetworkOrQuota = e.kind == LookupFailureKind.offline ||

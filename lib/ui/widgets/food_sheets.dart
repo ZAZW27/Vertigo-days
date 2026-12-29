@@ -344,6 +344,63 @@ class _AmountSheetBodyState extends State<_AmountSheetBody> {
   }
 }
 
+/// Screen 11 (online variant picker): lets user pick from Open Food Facts matches
+/// without auto-renaming their generic query (e.g. "ikan bakar" vs "Perencah Ikan Bakar").
+Future<RemoteFoodResult?> showRemoteVariantPickerSheet(
+  BuildContext context, {
+  required String title,
+  required List<RemoteFoodResult> candidates,
+}) {
+  return showModalBottomSheet<RemoteFoodResult>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Packaged matches for "$title"',
+            style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Pick one from Open Food Facts, or close to estimate the generic dish instead.',
+            style: RemahTypography.caption,
+          ),
+          const SizedBox(height: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: candidates.length,
+              separatorBuilder: (_, _) =>
+                  const Divider(color: RemahColors.onSurface14),
+              itemBuilder: (context, index) {
+                final item = candidates[index];
+                final kcalText = item.kcalPer100g != null
+                    ? '${item.kcalPer100g!.round()} kcal / 100 g'
+                    : '- kcal / 100 g';
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(item.name, style: RemahTypography.bodyStrong),
+                  subtitle: Text(kcalText, style: RemahTypography.caption),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: RemahColors.onSurface72,
+                  ),
+                  onTap: () => Navigator.of(context).pop(item),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// Sheet for reviewing & editing an online lookup result (Open Food Facts or Gemini AI)
 /// before saving to the diary (and local library if enabled).
 Future<PendingFoodDraft?> showReviewRemoteFoodSheet(
