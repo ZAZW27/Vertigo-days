@@ -350,9 +350,27 @@ class _DiaryScreenState extends State<DiaryScreen> {
             }
           }
 
+          double? fallbackUnitGrams(String? unit) {
+            return switch (unit) {
+              'biji' => 12.0,
+              'butir' => 50.0,
+              'potong' => 50.0,
+              'sdm' => 15.0,
+              'sdt' => 5.0,
+              'gelas' => 240.0,
+              'piring' => 200.0,
+              'mangkuk' => 250.0,
+              'bungkus' => 70.0,
+              'buah' => 100.0,
+              _ => null,
+            };
+          }
+
+          final unitGrams =
+              remote.defaultPortionGrams ?? fallbackUnitGrams(parsed.unit);
           final multipliedGrams = parsed.grams ??
-              (parsed.quantity != null && remote.defaultPortionGrams != null
-                  ? parsed.quantity! * remote.defaultPortionGrams!
+              (parsed.quantity != null && unitGrams != null
+                  ? parsed.quantity! * unitGrams
                   : null);
 
           if (!mounted) return;

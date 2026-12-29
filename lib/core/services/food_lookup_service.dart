@@ -104,7 +104,7 @@ class FoodLookupService {
       'action': 'process',
       'json': '1',
       'page_size': '10',
-      'fields': 'code,product_name,nutriments,serving_size',
+      'fields': 'code,product_name,nutriments,serving_size,serving_quantity',
     });
 
     http.Response response;
@@ -151,6 +151,8 @@ class FoodLookupService {
 
       seenNames.add(lowerName);
       final sodiumG = _numOrNull(nutriments['sodium_100g']);
+      final servingQty = _validRange(_numOrNull(raw['serving_quantity']), 1, 2000);
+      final servingSizeStr = raw['serving_size']?.toString().trim();
       results.add(
         RemoteFoodResult(
           name: name,
@@ -167,6 +169,11 @@ class FoodLookupService {
               _validRange(_numOrNull(nutriments['sugars_100g']), 0, 100),
           sodiumMgPer100g:
               sodiumG != null ? _validRange(sodiumG * 1000, 0, 50000) : null,
+          defaultPortionLabel:
+              (servingSizeStr != null && servingSizeStr.isNotEmpty)
+                  ? servingSizeStr
+                  : null,
+          defaultPortionGrams: servingQty,
         ),
       );
       if (results.length >= 5) break;
