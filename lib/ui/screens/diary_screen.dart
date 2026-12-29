@@ -31,6 +31,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   final _inputController = TextEditingController();
   bool _hasText = false;
   bool _lookingUpOnline = false;
+  bool _lookupCancelled = false;
   String? _statusBanner;
 
   UserSetting? _settings;
@@ -260,6 +261,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
               lookupError =
                   'No exact Open Food Facts match, and no AI API key is set in Settings.';
             } else {
+              _lookupCancelled = false;
               if (mounted) {
                 setState(() {
                   _lookingUpOnline = true;
@@ -270,6 +272,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
               remote = await _lookupService.lookupWithAi(
                 query: parsed.query,
                 config: aiConfig,
+                onStatus: (msg) {
+                  if (mounted) setState(() => _statusBanner = msg);
+                },
+                isCancelled: () => _lookupCancelled || !mounted,
               );
             }
           }
@@ -394,9 +400,14 @@ class _DiaryScreenState extends State<DiaryScreen> {
       if (exact != null) {
         remote = exact;
       } else if (aiConfig.hasKey) {
+        _lookupCancelled = false;
         remote = await _lookupService.lookupWithAi(
           query: pendingItem.name,
           config: aiConfig,
+          onStatus: (msg) {
+            if (mounted) setState(() => _statusBanner = msg);
+          },
+          isCancelled: () => _lookupCancelled || !mounted,
         );
       } else {
         err = 'No exact Open Food Facts match and no AI API key set.';
@@ -598,7 +609,24 @@ class _DiaryScreenState extends State<DiaryScreen> {
                     ),
                   ),
                 ),
-                if (!_lookingUpOnline)
+                if (_lookingUpOnline)
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      _lookupCancelled = true;
+                      _statusBanner = 'Cancelling...';
+                    }),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text(
+                        'Cancel',
+                        style: RemahTypography.caption.copyWith(
+                          color: RemahColors.accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  )
+                else
                   GestureDetector(
                     onTap: () => setState(() => _statusBanner = null),
                     child: const Icon(

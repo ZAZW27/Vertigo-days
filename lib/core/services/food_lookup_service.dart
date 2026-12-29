@@ -10,6 +10,7 @@ enum LookupFailureKind {
   missingApiKey,
   invalidApiKey,
   quotaExceeded,
+  highDemand,
   notFound,
   invalidResponse,
 }
@@ -586,6 +587,9 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
   Future<RemoteFoodResult> lookupWithAi({
     required String query,
     required AiConfig config,
+    void Function(String message)? onStatus,
+    bool Function()? isCancelled,
+    int maxHighDemandRetries = 6,
   }) async {
     final key = config.apiKey?.trim();
     if (key == null || key.isEmpty) {
@@ -595,26 +599,53 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
       );
     }
 
-    if (config.provider == AiProviderKind.gemini) {
-      return _lookupWithGemini(
-        query: query,
-        apiKey: key,
-        model: config.selectedModel,
-      );
+    for (var attempt = 1; attempt <= maxHighDemandRetries + 1; attempt++) {
+      if (isCancelled?.call() == true) {
+        throw const FoodLookupException(
+          LookupFailureKind.notFound,
+          'Lookup cancelled.',
+        );
+      }
+
+      try {
+        if (config.provider == AiProviderKind.gemini) {
+          return await _lookupWithGemini(
+            query: query,
+            apiKey: key,
+            model: config.selectedModel,
+          );
+        }
+        if (config.provider == AiProviderKind.anthropic) {
+          return await _lookupWithAnthropic(
+            query: query,
+            apiKey: key,
+            model: config.selectedModel,
+          );
+        }
+        return await _lookupWithOpenAiCompatible(
+          query: query,
+          apiKey: key,
+          baseUrl: config.effectiveBaseUrl,
+          model: config.selectedModel,
+          sourceName: config.providerDisplayName,
+        );
+      } on FoodLookupException catch (e) {
+        if (e.kind == LookupFailureKind.highDemand &&
+            attempt <= maxHighDemandRetries) {
+          final waitSec = (attempt + 1).clamp(2, 6);
+          onStatus?.call(
+            '${config.providerDisplayName} is in high demand — retrying automatically (attempt ${attempt + 1})...',
+          );
+          await Future<void>.delayed(Duration(seconds: waitSec));
+          continue;
+        }
+        rethrow;
+      }
     }
-    if (config.provider == AiProviderKind.anthropic) {
-      return _lookupWithAnthropic(
-        query: query,
-        apiKey: key,
-        model: config.selectedModel,
-      );
-    }
-    return _lookupWithOpenAiCompatible(
-      query: query,
-      apiKey: key,
-      baseUrl: config.effectiveBaseUrl,
-      model: config.selectedModel,
-      sourceName: config.providerDisplayName,
+
+    throw const FoodLookupException(
+      LookupFailureKind.highDemand,
+      'Model is still in high demand. Please try again in a moment.',
     );
   }
 
@@ -813,6 +844,17 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
       throw FoodLookupException(
         LookupFailureKind.invalidApiKey,
         '$providerName rejected your API key (${response.statusCode}): ${detail ?? 'Check Settings → AI.'}',
+      );
+    }
+    if (response.statusCode == 502 ||
+        response.statusCode == 503 ||
+        response.statusCode == 504 ||
+        (detail != null &&
+            (detail.toLowerCase().contains('high demand') ||
+                detail.toLowerCase().contains('overloaded')))) {
+      throw FoodLookupException(
+        LookupFailureKind.highDemand,
+        '$providerName is currently in high demand. Retrying...',
       );
     }
     if (response.statusCode == 429) {
