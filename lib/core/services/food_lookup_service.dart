@@ -490,6 +490,99 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
 }
 ''';
 
+  /// Sends a tiny ping to verify the currently selected model + API key actually work.
+  /// Returns elapsed milliseconds on success, or throws [FoodLookupException].
+  Future<int> testSelectedModel(AiConfig config) async {
+    final key = config.apiKey?.trim();
+    if (key == null || key.isEmpty) {
+      throw const FoodLookupException(
+        LookupFailureKind.missingApiKey,
+        'Add an API key first.',
+      );
+    }
+
+    final sw = Stopwatch()..start();
+    http.Response response;
+    try {
+      if (config.provider == AiProviderKind.gemini) {
+        final model = config.selectedModel.trim().isEmpty
+            ? defaultModel
+            : config.selectedModel.trim();
+        response = await _client
+            .post(
+              buildGeminiUri(model: model),
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': key,
+              },
+              body: jsonEncode({
+                'contents': [
+                  {
+                    'role': 'user',
+                    'parts': [
+                      {'text': 'Reply with OK'},
+                    ],
+                  },
+                ],
+                'generationConfig': {'maxOutputTokens': 8},
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+      } else if (config.provider == AiProviderKind.anthropic) {
+        response = await _client
+            .post(
+              Uri.https('api.anthropic.com', '/v1/messages'),
+              headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': key,
+                'anthropic-version': '2023-06-01',
+              },
+              body: jsonEncode({
+                'model': config.selectedModel,
+                'max_tokens': 8,
+                'messages': [
+                  {'role': 'user', 'content': 'Reply with OK'},
+                ],
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+      } else {
+        response = await _client
+            .post(
+              Uri.parse('${config.effectiveBaseUrl}/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $key',
+              },
+              body: jsonEncode({
+                'model': config.selectedModel,
+                'max_tokens': 8,
+                'messages': [
+                  {'role': 'user', 'content': 'Reply with OK'},
+                ],
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+      }
+    } on SocketException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'No internet connection.',
+      );
+    } on TimeoutException {
+      throw const FoodLookupException(
+        LookupFailureKind.offline,
+        'Timed out waiting for response.',
+      );
+    }
+
+    sw.stop();
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return sw.elapsedMilliseconds;
+    }
+    _throwHttpError(config.providerDisplayName, response);
+  }
+
   Future<RemoteFoodResult> lookupWithAi({
     required String query,
     required AiConfig config,

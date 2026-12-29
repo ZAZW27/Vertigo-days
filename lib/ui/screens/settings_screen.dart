@@ -29,6 +29,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   AiConfig _aiConfig = const AiConfig();
   bool _fetchingModels = false;
+  bool _checkingModel = false;
+  bool? _lastCheckOk;
   String? _aiStatus;
 
   @override
@@ -188,7 +190,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
         UserSettingsCompanion(geminiModel: Value(picked)),
       );
       if (!mounted) return;
-      setState(() => _aiConfig = updated);
+      setState(() {
+        _aiConfig = updated;
+        _lastCheckOk = null;
+        _aiStatus = null;
+      });
+    }
+  }
+
+  Future<void> _checkSelectedModel() async {
+    if (!_aiConfig.hasKey) {
+      setState(() {
+        _lastCheckOk = false;
+        _aiStatus = 'Add an API key first.';
+      });
+      return;
+    }
+    setState(() {
+      _checkingModel = true;
+      _lastCheckOk = null;
+      _aiStatus = 'Testing ${_aiConfig.selectedModel}...';
+    });
+    try {
+      final ms = await _lookupService.testSelectedModel(_aiConfig);
+      if (!mounted) return;
+      setState(() {
+        _checkingModel = false;
+        _lastCheckOk = true;
+        _aiStatus = 'Working! (${ms} ms)';
+      });
+    } on FoodLookupException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _checkingModel = false;
+        _lastCheckOk = false;
+        _aiStatus = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _checkingModel = false;
+        _lastCheckOk = false;
+        _aiStatus = 'Check failed: $e';
+      });
     }
   }
 
@@ -409,24 +453,84 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onTap: _fetchingModels ? null : _editAiKey,
                         ),
                         const SizedBox(height: 8),
-                        RemahInputTile(
-                          label: _aiConfig.cachedModels.isNotEmpty
-                              ? 'Model (${_aiConfig.cachedModels.length} cached · tap to pick)'
-                              : 'Model (tap to load available models)',
-                          value: _fetchingModels
-                              ? 'Loading models...'
-                              : (_aiConfig.hasKey
-                                  ? _aiConfig.selectedModelDisplay
-                                  : 'Add API key first'),
-                          onTap: _fetchingModels ? null : _openModelPicker,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: RemahInputTile(
+                                label: _aiConfig.cachedModels.isNotEmpty
+                                    ? 'Model (${_aiConfig.cachedModels.length} cached · tap to pick)'
+                                    : 'Model (tap to load available models)',
+                                value: _fetchingModels
+                                    ? 'Loading models...'
+                                    : (_aiConfig.hasKey
+                                        ? _aiConfig.selectedModelDisplay
+                                        : 'Add API key first'),
+                                onTap: _fetchingModels || _checkingModel
+                                    ? null
+                                    : _openModelPicker,
+                              ),
+                            ),
+                            if (_aiConfig.hasKey) ...[
+                              const SizedBox(width: 8),
+                              RemahTapScale(
+                                onTap: _fetchingModels || _checkingModel
+                                    ? null
+                                    : _checkSelectedModel,
+                                haptic: true,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 15,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: RemahColors.accent,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: _checkingModel
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: RemahColors.text,
+                                          ),
+                                        )
+                                      : Text(
+                                          'Check',
+                                          style: RemahTypography.bodyStrong
+                                              .copyWith(
+                                            color: RemahColors.text,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         if (_aiStatus != null) ...[
                           const SizedBox(height: 8),
-                          Text(
-                            _aiStatus!,
-                            style: RemahTypography.caption.copyWith(
-                              color: RemahColors.accent,
-                            ),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (_lastCheckOk != null) ...[
+                                Icon(
+                                  _lastCheckOk!
+                                      ? Icons.check_circle_rounded
+                                      : Icons.error_outline_rounded,
+                                  size: 15,
+                                  color: RemahColors.accent,
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  _aiStatus!,
+                                  style: RemahTypography.caption.copyWith(
+                                    color: RemahColors.accent,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                         const SizedBox(height: 8),
