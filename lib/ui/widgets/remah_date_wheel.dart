@@ -24,6 +24,7 @@ class RemahDateWheel extends StatefulWidget {
     this.collapseProgress = 0.0,
     this.primaryAction,
     this.secondaryAction,
+    this.tertiaryAction,
     this.overGoalDates = const {},
     this.daySummaries = const {},
   });
@@ -37,6 +38,7 @@ class RemahDateWheel extends StatefulWidget {
   final double collapseProgress;
   final Widget? primaryAction;
   final Widget? secondaryAction;
+  final Widget? tertiaryAction;
   final Set<String> overGoalDates;
   final Map<String, String> daySummaries;
 
@@ -313,8 +315,12 @@ class _RemahDateWheelState extends State<RemahDateWheel>
           final rowOuterSize = (rowSpacing - 16).clamp(30.0, 35.0);
 
           final isRowGestureMode = t >= 0.45;
-          // Space reserved on the right for the two action buttons in Row mode
-          final rightReserved = lerpDouble(52.0, 96.0, curvedT)!;
+          // Space reserved on the right for the action buttons in Row mode
+          final rightReserved = lerpDouble(
+            52.0,
+            widget.tertiaryAction != null ? 124.0 : 96.0,
+            curvedT,
+          )!;
 
           return ClipRect(
             child: Container(
@@ -586,10 +592,16 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                           ),
                   ),
 
-                  // Top-right action buttons: glide smoothly from vertical stack -> horizontal pair
+                  // Top-right action buttons: glide smoothly from vertical stack -> horizontal row
+                  if (widget.tertiaryAction != null)
+                    Positioned(
+                      right: lerpDouble(8.0, 82.0, curvedT)!,
+                      top: lerpDouble(88.0, 6.0, curvedT)!,
+                      child: widget.tertiaryAction!,
+                    ),
                   if (widget.primaryAction != null)
                     Positioned(
-                      right: lerpDouble(8.0, 48.0, curvedT)!,
+                      right: lerpDouble(8.0, 45.0, curvedT)!,
                       top: lerpDouble(8.0, 6.0, curvedT)!,
                       child: widget.primaryAction!,
                     ),
@@ -709,4 +721,112 @@ class _CircularDayChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Crisp circular flag icon (Indonesia / UK English) for the top-right language toggle.
+class CircularFlagToggle extends StatelessWidget {
+  const CircularFlagToggle({
+    super.key,
+    required this.isIndonesian,
+    required this.onTap,
+    this.size = 22,
+  });
+
+  final bool isIndonesian;
+  final VoidCallback onTap;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return RemahTapScale(
+      onTap: onTap,
+      haptic: true,
+      child: Tooltip(
+        message: isIndonesian ? 'Switch to English' : 'Ganti ke Bahasa Indonesia',
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: RemahColors.text.withValues(alpha: 0.45),
+                width: 1.2,
+              ),
+            ),
+            child: ClipOval(
+              child: CustomPaint(
+                painter: _CircularFlagPainter(isIndonesian: isIndonesian),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CircularFlagPainter extends CustomPainter {
+  const _CircularFlagPainter({required this.isIndonesian});
+
+  final bool isIndonesian;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    if (isIndonesian) {
+      // Indonesia: Merah Putih (muted earthy red + crisp off-white)
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, w, h / 2),
+        Paint()..color = const Color(0xFFC83E3B),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(0, h / 2, w, h / 2),
+        Paint()..color = const Color(0xFFF6F4ED),
+      );
+    } else {
+      // English (UK Union Jack, clean & legible at 22px)
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, w, h),
+        Paint()..color = const Color(0xFF284678),
+      );
+      final whiteDiag = Paint()
+        ..color = const Color(0xFFF6F4ED)
+        ..strokeWidth = w * 0.16;
+      canvas.drawLine(Offset.zero, Offset(w, h), whiteDiag);
+      canvas.drawLine(Offset(w, 0), Offset(0, h), whiteDiag);
+
+      final redDiag = Paint()
+        ..color = const Color(0xFFC83E3B)
+        ..strokeWidth = w * 0.07;
+      canvas.drawLine(Offset.zero, Offset(w, h), redDiag);
+      canvas.drawLine(Offset(w, 0), Offset(0, h), redDiag);
+
+      // White cross
+      canvas.drawRect(
+        Rect.fromLTWH(w * 0.36, 0, w * 0.28, h),
+        Paint()..color = const Color(0xFFF6F4ED),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(0, h * 0.36, w, h * 0.28),
+        Paint()..color = const Color(0xFFF6F4ED),
+      );
+      // Red cross
+      canvas.drawRect(
+        Rect.fromLTWH(w * 0.42, 0, w * 0.16, h),
+        Paint()..color = const Color(0xFFC83E3B),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(0, h * 0.42, w, h * 0.16),
+        Paint()..color = const Color(0xFFC83E3B),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CircularFlagPainter oldDelegate) =>
+      oldDelegate.isIndonesian != isIndonesian;
 }

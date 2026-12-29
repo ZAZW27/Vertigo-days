@@ -772,6 +772,13 @@ class _DiaryScreenState extends State<DiaryScreen> {
                         ),
                       ),
                     ),
+                    tertiaryAction: ValueListenableBuilder<AppLang>(
+                      valueListenable: AppLanguageController.instance,
+                      builder: (context, lang, _) => CircularFlagToggle(
+                        isIndonesian: lang == AppLang.id,
+                        onTap: AppLanguageController.instance.toggle,
+                      ),
+                    ),
                   ),
                 ),
                 SliverPadding(
@@ -889,11 +896,25 @@ class _DiaryScreenState extends State<DiaryScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(S.calories, style: RemahTypography.bodyStrong),
-              Text('${S.goal} ${fmt.format(goal)} kcal',
-                  style: RemahTypography.label),
+              Expanded(
+                child: Text(
+                  S.calories,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RemahTypography.bodyStrong,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '${S.goal} ${fmt.format(goal)} kcal',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: RemahTypography.label,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -980,9 +1001,15 @@ class _DiaryScreenState extends State<DiaryScreen> {
           const SizedBox(width: 10),
           Text(S.water, style: RemahTypography.bodyStrong),
           const SizedBox(width: 10),
-          Text('$_waterGlasses / $goal ${S.glasses}',
-              style: RemahTypography.label),
-          const Spacer(),
+          Expanded(
+            child: Text(
+              '$_waterGlasses / $goal ${S.glasses}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: RemahTypography.label,
+            ),
+          ),
+          const SizedBox(width: 8),
           RemahTapScale(
             onTap: () async {
               await _repo.addWaterGlass(_dateKey);
@@ -1544,8 +1571,17 @@ class _CalorieStat extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(value, style: RemahTypography.display),
-        Text(label, style: RemahTypography.label),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(value, maxLines: 1, style: RemahTypography.display),
+        ),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: RemahTypography.label,
+        ),
       ],
     );
   }
@@ -1668,6 +1704,7 @@ class _DiaryDateHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.overGoalDates,
     required this.primaryAction,
     required this.secondaryAction,
+    this.tertiaryAction,
   });
 
   final DateTime selectedDate;
@@ -1677,6 +1714,7 @@ class _DiaryDateHeaderDelegate extends SliverPersistentHeaderDelegate {
   final Set<String> overGoalDates;
   final Widget primaryAction;
   final Widget secondaryAction;
+  final Widget? tertiaryAction;
 
   @override
   double get maxExtent => RemahDateWheel.expandedHeight;
@@ -1701,6 +1739,7 @@ class _DiaryDateHeaderDelegate extends SliverPersistentHeaderDelegate {
       overGoalDates: overGoalDates,
       primaryAction: primaryAction,
       secondaryAction: secondaryAction,
+      tertiaryAction: tertiaryAction,
     );
   }
 

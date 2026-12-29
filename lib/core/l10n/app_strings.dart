@@ -13,6 +13,10 @@ class AppLanguageController extends ValueNotifier<AppLang> {
   void setLang(AppLang lang) {
     if (value != lang) value = lang;
   }
+
+  void toggle() {
+    value = isId ? AppLang.en : AppLang.id;
+  }
 }
 
 /// Centralized English / Indonesian UI strings.

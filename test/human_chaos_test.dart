@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/services/ai_provider_config.dart';
 import 'package:remah/core/services/body_metrics.dart';
 import 'package:remah/core/services/exercise_parser.dart';
@@ -12,6 +13,8 @@ import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/main.dart';
+import 'package:remah/ui/widgets/exercise_picker_sheet.dart';
+import 'package:remah/ui/widgets/remah_date_wheel.dart';
 
 /// Human-style "imperfect actions" chaos & edge-case test suite:
 /// fat fingers, double-taps, zero/negative numbers, SQL/FTS5 bombs,
@@ -221,6 +224,138 @@ void main() {
         await tester.pump(const Duration(milliseconds: 120));
       }
       expect(tester.takeException(), isNull);
+
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets(
+        'Circular flag toggle EN<->ID works in Wheel & Row mode on small screen + 1.4x font',
+        (tester) async {
+      AppLanguageController.instance.setLang(AppLang.en);
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        await db.getSettings();
+      });
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            textScaler: TextScaler.linear(1.4),
+          ),
+          child: RemahApp(db: db, skipOnboardingForTest: true),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Toggle EN -> ID in Wheel mode
+      expect(find.text('Diary'), findsOneWidget);
+      await tester.tap(find.byType(CircularFlagToggle));
+      await tester.pumpAndSettle();
+      expect(find.text('Catatan'), findsOneWidget);
+
+      // Scroll MID up into Row mode on 320px screen with 1.4x text -> zero overflow
+      await tester.drag(find.text('Kalori'), const Offset(0, -140));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Toggle ID -> EN in Row mode
+      await tester.tap(find.byType(CircularFlagToggle));
+      await tester.pumpAndSettle();
+      expect(find.text('Diary'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      AppLanguageController.instance.setLang(AppLang.en);
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets(
+        'Quick Workout modal logs workout & Edit Diary sheet expands Advanced options cleanly',
+        (tester) async {
+      AppLanguageController.instance.setLang(AppLang.en);
+      final db = AppDatabase(NativeDatabase.memory());
+      final todayStr =
+          '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}';
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        await db.getSettings();
+        final repo = VertigoRepository(db);
+        final tempe = (await repo.searchFoods('tempe')).first;
+        await repo.createFoodEntry(
+          entryDate: todayStr,
+          rawText: 'tempe 2',
+          items: [
+            PendingFoodDraft.fromFood(
+              tempe,
+              grams: 100,
+              portionLabel: '2 pcs',
+            ),
+          ],
+        );
+      });
+
+      await tester.pumpWidget(RemahApp(db: db, skipOnboardingForTest: true));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 1. Scroll down so the logged food card's Edit button is centered above the input bar
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -260));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Quantity (pcs)'), findsOneWidget);
+      expect(find.text('Grams eaten (g)'), findsOneWidget);
+      expect(find.byIcon(Icons.expand_more_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.expand_more_rounded));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.expand_less_rounded), findsOneWidget);
+      expect(find.text('kcal / 100g'), findsOneWidget);
+
+      await tester.tap(find.text('Save changes'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // 2. Open Quick Workout modal (top-right barbell icon) -> add 1 km Running -> Log Workout
+      await tester.tap(find.byType(ExerciseGlyph).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Quick Workout'), findsOneWidget);
+
+      // Tap the first '+' stepper INSIDE the Quick Workout modal (Running km -> 1 km, pace auto-fills 6)
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(ListView).last,
+              matching: find.byIcon(Icons.add_rounded),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Log Workout'), findsOneWidget);
+
+      await tester.tap(find.textContaining('Log Workout'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final entries = await tester
+          .runAsync(() => VertigoRepository(db).getEntriesForDate(todayStr));
+      expect(entries!.length, 2); // 1 food + 1 workout
 
       await tester.runAsync(db.close);
     });
