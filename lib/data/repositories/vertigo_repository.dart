@@ -142,6 +142,8 @@ class VertigoRepository {
     required int fatGoalG,
     required bool saveFoodsLocally,
     double? initialWeightKg,
+    double? heightCm,
+    String? birthDate,
   }) async {
     await updateSettings(
       UserSettingsCompanion(
@@ -149,6 +151,8 @@ class VertigoRepository {
         carbsGoalG: Value(carbsGoalG),
         proteinGoalG: Value(proteinGoalG),
         fatGoalG: Value(fatGoalG),
+        heightCm: heightCm != null ? Value(heightCm) : const Value.absent(),
+        birthDate: birthDate != null ? Value(birthDate) : const Value.absent(),
         saveFoodsLocally: Value(saveFoodsLocally),
         onboardingCompleted: const Value(true),
       ),

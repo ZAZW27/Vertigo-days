@@ -267,52 +267,14 @@ class _DiaryScreenState extends State<DiaryScreen> {
   }
 
   Future<void> _editEntryItem(EntryItem item) async {
-    final controller = TextEditingController(
-      text: item.grams != null ? item.grams!.round().toString() : '100',
-    );
     final updated = await showDialog<double>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: RemahColors.surface,
-        title: Text(
-          'Edit ${item.name}',
-          style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
-        ),
-        content: TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          autofocus: true,
-          style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
-          cursorColor: RemahColors.accent,
-          decoration: const InputDecoration(
-            labelText: 'Grams',
-            labelStyle: RemahTypography.label,
-            suffixText: 'g',
-            suffixStyle: RemahTypography.label,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel', style: RemahTypography.label),
-          ),
-          TextButton(
-            onPressed: () {
-              final v =
-                  double.tryParse(controller.text.trim().replaceAll(',', '.'));
-              if (v != null && v > 0) Navigator.of(context).pop(v);
-            },
-            child: Text(
-              'Save',
-              style:
-                  RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
-            ),
-          ),
-        ],
+      builder: (context) => _EditGramsDialog(
+        title: 'Edit ${item.name}',
+        initialGrams: item.grams ?? 100,
       ),
     );
-    controller.dispose();
-    if (updated != null) {
+    if (updated != null && updated > 0) {
       await _repo.updateEntryItemGrams(item, updated);
       await _loadAll();
     }
@@ -996,6 +958,73 @@ class _MacroColumn extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         RemahProgressBar(progress: goal > 0 ? eaten / goal : 0),
+      ],
+    );
+  }
+}
+
+class _EditGramsDialog extends StatefulWidget {
+  const _EditGramsDialog({
+    required this.title,
+    required this.initialGrams,
+  });
+
+  final String title;
+  final double initialGrams;
+
+  @override
+  State<_EditGramsDialog> createState() => _EditGramsDialogState();
+}
+
+class _EditGramsDialogState extends State<_EditGramsDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialGrams.round().toString(),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: RemahColors.surface,
+      title: Text(
+        widget.title,
+        style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
+      ),
+      content: TextField(
+        controller: _controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        autofocus: true,
+        style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
+        cursorColor: RemahColors.accent,
+        decoration: const InputDecoration(
+          labelText: 'Grams',
+          labelStyle: RemahTypography.label,
+          suffixText: 'g',
+          suffixStyle: RemahTypography.label,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel', style: RemahTypography.label),
+        ),
+        TextButton(
+          onPressed: () {
+            final v =
+                double.tryParse(_controller.text.trim().replaceAll(',', '.'));
+            if (v != null && v > 0) Navigator.of(context).pop(v);
+          },
+          child: Text(
+            'Save',
+            style:
+                RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
+          ),
+        ),
       ],
     );
   }

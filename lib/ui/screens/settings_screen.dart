@@ -29,54 +29,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required int minValue,
     required Future<void> Function(int value) onSave,
   }) async {
-    final controller = TextEditingController(text: currentValue.toString());
     final saved = await showDialog<int>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: RemahColors.surface,
-        title: Text(
-          title,
-          style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
-        ),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          autofocus: true,
-          style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
-          cursorColor: RemahColors.accent,
-          decoration: InputDecoration(
-            suffixText: suffix,
-            suffixStyle: RemahTypography.label,
-            enabledBorder: const UnderlineInputBorder(
-              borderSide: BorderSide(color: RemahColors.onSurface40),
-            ),
-            focusedBorder: const UnderlineInputBorder(
-              borderSide: BorderSide(color: RemahColors.accent),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text('Cancel', style: RemahTypography.label),
-          ),
-          TextButton(
-            onPressed: () {
-              final parsed = int.tryParse(controller.text.trim());
-              if (parsed != null && parsed >= minValue) {
-                Navigator.of(context).pop(parsed);
-              }
-            },
-            child: Text(
-              'Save',
-              style:
-                  RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
-            ),
-          ),
-        ],
+      builder: (context) => _EditIntDialog(
+        title: title,
+        suffix: suffix,
+        currentValue: currentValue,
+        minValue: minValue,
       ),
     );
-    controller.dispose();
     if (saved != null) {
       await onSave(saved);
     }
@@ -369,6 +330,81 @@ class _SettingsLinkRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _EditIntDialog extends StatefulWidget {
+  const _EditIntDialog({
+    required this.title,
+    required this.suffix,
+    required this.currentValue,
+    required this.minValue,
+  });
+
+  final String title;
+  final String suffix;
+  final int currentValue;
+  final int minValue;
+
+  @override
+  State<_EditIntDialog> createState() => _EditIntDialogState();
+}
+
+class _EditIntDialogState extends State<_EditIntDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.currentValue.toString());
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: RemahColors.surface,
+      title: Text(
+        widget.title,
+        style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
+      ),
+      content: TextField(
+        controller: _controller,
+        keyboardType: TextInputType.number,
+        autofocus: true,
+        style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
+        cursorColor: RemahColors.accent,
+        decoration: InputDecoration(
+          suffixText: widget.suffix,
+          suffixStyle: RemahTypography.label,
+          enabledBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: RemahColors.onSurface40),
+          ),
+          focusedBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: RemahColors.accent),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel', style: RemahTypography.label),
+        ),
+        TextButton(
+          onPressed: () {
+            final parsed = int.tryParse(_controller.text.trim());
+            if (parsed != null && parsed >= widget.minValue) {
+              Navigator.of(context).pop(parsed);
+            }
+          },
+          child: Text(
+            'Save',
+            style:
+                RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
+          ),
+        ),
+      ],
     );
   }
 }

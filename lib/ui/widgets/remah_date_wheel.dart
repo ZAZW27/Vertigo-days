@@ -238,29 +238,60 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                           ),
                         ],
                       ),
-                      if (activeOffset != 0) ...[
-                        const SizedBox(height: 4),
-                        GestureDetector(
-                          onTap: () => _animateTo(0),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: RemahColors.accent32,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              S.backToToday,
-                              style: RemahTypography.caption.copyWith(
-                                fontSize: 10,
-                                color: RemahColors.text,
-                              ),
+                      const SizedBox(height: 6),
+                      RemahTapScale(
+                        onTap: activeOffset != 0
+                            ? () => _animateTo(0)
+                            : widget.onOpenCalendar,
+                        haptic: true,
+                        scale: 0.94,
+                        child: AnimatedContainer(
+                          duration: RemahMotion.medium,
+                          curve: RemahMotion.easeOut,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: activeOffset != 0
+                                ? RemahColors.accent
+                                : RemahColors.dayFill,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: activeOffset != 0
+                                  ? RemahColors.accent
+                                  : RemahColors.accent32,
                             ),
                           ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                activeOffset != 0
+                                    ? Icons.keyboard_return_rounded
+                                    : Icons.calendar_today_rounded,
+                                size: 11,
+                                color: activeOffset != 0
+                                    ? RemahColors.text
+                                    : RemahColors.text64,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                activeOffset != 0
+                                    ? S.backToToday
+                                    : DateFormat('d MMM').format(activeDate),
+                                style: RemahTypography.caption.copyWith(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: activeOffset != 0
+                                      ? RemahColors.text
+                                      : RemahColors.text64,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),

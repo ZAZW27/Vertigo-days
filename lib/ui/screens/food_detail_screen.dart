@@ -74,142 +74,12 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
   Future<void> _editFood() async {
     final f = _food;
     if (f == null) return;
-    final nameC = TextEditingController(text: f.name);
-    final kcalC = TextEditingController(
-      text: f.kcalPer100g != null ? f.kcalPer100g!.toString() : '',
-    );
-    final carbsC = TextEditingController(
-      text: f.carbsPer100g != null ? f.carbsPer100g!.toString() : '',
-    );
-    final proteinC = TextEditingController(
-      text: f.proteinPer100g != null ? f.proteinPer100g!.toString() : '',
-    );
-    final fatC = TextEditingController(
-      text: f.fatPer100g != null ? f.fatPer100g!.toString() : '',
-    );
-    final fiberC = TextEditingController(
-      text: f.fiberPer100g != null ? f.fiberPer100g!.toString() : '',
-    );
-    final sugarC = TextEditingController(
-      text: f.sugarPer100g != null ? f.sugarPer100g!.toString() : '',
-    );
-    final noteC = TextEditingController(text: f.benefitNote ?? '');
-
-    double? parseOpt(TextEditingController c) {
-      final t = c.text.trim().replaceAll(',', '.');
-      return t.isEmpty ? null : double.tryParse(t);
-    }
-
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (context) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          20,
-          16,
-          MediaQuery.of(context).viewInsets.bottom + 24,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Edit food (per 100 g)',
-                style: RemahTypography.title.copyWith(
-                  color: RemahColors.onSurface,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _editField('Name', nameC, isText: true),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(child: _editField('Calories (kcal)', kcalC)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _editField('Carbs (g)', carbsC)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(child: _editField('Protein (g)', proteinC)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _editField('Fat (g)', fatC)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(child: _editField('Fiber (g)', fiberC)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _editField('Sugar (g)', sugarC)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              _editField('Benefit note', noteC, isText: true),
-              const SizedBox(height: 16),
-              RemahPrimaryButton(
-                label: 'Save changes',
-                onPressed: () async {
-                  if (nameC.text.trim().isEmpty) return;
-                  await _repo.saveCustomFood(
-                    existingId: f.id,
-                    name: nameC.text.trim(),
-                    kcalPer100g: parseOpt(kcalC),
-                    carbsPer100g: parseOpt(carbsC),
-                    proteinPer100g: parseOpt(proteinC),
-                    fatPer100g: parseOpt(fatC),
-                    fiberPer100g: parseOpt(fiberC),
-                    sugarPer100g: parseOpt(sugarC),
-                    benefitNote:
-                        noteC.text.trim().isEmpty ? null : noteC.text.trim(),
-                  );
-                  if (context.mounted) Navigator.of(context).pop(true);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (context) => _EditFoodSheet(food: f, repo: _repo),
     );
-
-    nameC.dispose();
-    kcalC.dispose();
-    carbsC.dispose();
-    proteinC.dispose();
-    fatC.dispose();
-    fiberC.dispose();
-    sugarC.dispose();
-    noteC.dispose();
-
     if (saved == true) _load();
-  }
-
-  Widget _editField(String label, TextEditingController c,
-      {bool isText = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: RemahColors.onSurface10,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: TextField(
-        controller: c,
-        keyboardType: isText
-            ? TextInputType.text
-            : const TextInputType.numberWithOptions(decimal: true),
-        style: RemahTypography.bodyStrong,
-        cursorColor: RemahColors.accent,
-        decoration: InputDecoration(
-          isDense: true,
-          border: InputBorder.none,
-          labelText: label,
-          labelStyle: RemahTypography.caption,
-        ),
-      ),
-    );
   }
 
   Future<void> _deleteFood() async {
@@ -408,6 +278,156 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
           Text(label, style: RemahTypography.label),
           Text(value, style: RemahTypography.bodyStrong),
         ],
+      ),
+    );
+  }
+}
+
+class _EditFoodSheet extends StatefulWidget {
+  const _EditFoodSheet({required this.food, required this.repo});
+
+  final Food food;
+  final VertigoRepository repo;
+
+  @override
+  State<_EditFoodSheet> createState() => _EditFoodSheetState();
+}
+
+class _EditFoodSheetState extends State<_EditFoodSheet> {
+  late final TextEditingController _nameC =
+      TextEditingController(text: widget.food.name);
+  late final TextEditingController _kcalC = TextEditingController(
+    text: widget.food.kcalPer100g?.toString() ?? '',
+  );
+  late final TextEditingController _carbsC = TextEditingController(
+    text: widget.food.carbsPer100g?.toString() ?? '',
+  );
+  late final TextEditingController _proteinC = TextEditingController(
+    text: widget.food.proteinPer100g?.toString() ?? '',
+  );
+  late final TextEditingController _fatC = TextEditingController(
+    text: widget.food.fatPer100g?.toString() ?? '',
+  );
+  late final TextEditingController _fiberC = TextEditingController(
+    text: widget.food.fiberPer100g?.toString() ?? '',
+  );
+  late final TextEditingController _sugarC = TextEditingController(
+    text: widget.food.sugarPer100g?.toString() ?? '',
+  );
+  late final TextEditingController _noteC =
+      TextEditingController(text: widget.food.benefitNote ?? '');
+
+  @override
+  void dispose() {
+    _nameC.dispose();
+    _kcalC.dispose();
+    _carbsC.dispose();
+    _proteinC.dispose();
+    _fatC.dispose();
+    _fiberC.dispose();
+    _sugarC.dispose();
+    _noteC.dispose();
+    super.dispose();
+  }
+
+  double? _parseOpt(TextEditingController c) {
+    final t = c.text.trim().replaceAll(',', '.');
+    return t.isEmpty ? null : double.tryParse(t);
+  }
+
+  Widget _field(String label, TextEditingController c, {bool isText = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: RemahColors.onSurface10,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: TextField(
+        controller: c,
+        keyboardType: isText
+            ? TextInputType.text
+            : const TextInputType.numberWithOptions(decimal: true),
+        style: RemahTypography.bodyStrong,
+        cursorColor: RemahColors.accent,
+        decoration: InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          labelText: label,
+          labelStyle: RemahTypography.caption,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        20,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Edit food (per 100 g)',
+              style:
+                  RemahTypography.title.copyWith(color: RemahColors.onSurface),
+            ),
+            const SizedBox(height: 12),
+            _field('Name', _nameC, isText: true),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: _field('Calories (kcal)', _kcalC)),
+                const SizedBox(width: 8),
+                Expanded(child: _field('Carbs (g)', _carbsC)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: _field('Protein (g)', _proteinC)),
+                const SizedBox(width: 8),
+                Expanded(child: _field('Fat (g)', _fatC)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: _field('Fiber (g)', _fiberC)),
+                const SizedBox(width: 8),
+                Expanded(child: _field('Sugar (g)', _sugarC)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _field('Benefit note', _noteC, isText: true),
+            const SizedBox(height: 16),
+            RemahPrimaryButton(
+              label: 'Save changes',
+              onPressed: () async {
+                if (_nameC.text.trim().isEmpty) return;
+                await widget.repo.saveCustomFood(
+                  existingId: widget.food.id,
+                  name: _nameC.text.trim(),
+                  kcalPer100g: _parseOpt(_kcalC),
+                  carbsPer100g: _parseOpt(_carbsC),
+                  proteinPer100g: _parseOpt(_proteinC),
+                  fatPer100g: _parseOpt(_fatC),
+                  fiberPer100g: _parseOpt(_fiberC),
+                  sugarPer100g: _parseOpt(_sugarC),
+                  benefitNote:
+                      _noteC.text.trim().isEmpty ? null : _noteC.text.trim(),
+                );
+                if (context.mounted) Navigator.of(context).pop(true);
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
