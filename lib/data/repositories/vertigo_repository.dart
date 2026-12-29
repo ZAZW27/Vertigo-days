@@ -630,6 +630,46 @@ class VertigoRepository {
     await (db.delete(db.weights)..where((t) => t.id.equals(id))).go();
   }
 
+  // --- Body Measurements (waist & neck only) ---
+
+  Future<List<Measurement>> getMeasurements() {
+    return (db.select(db.measurements)
+          ..orderBy([(t) => OrderingTerm.desc(t.recordedAt)]))
+        .get();
+  }
+
+  Future<Measurement?> getLatestMeasurement() {
+    return (db.select(db.measurements)
+          ..orderBy([(t) => OrderingTerm.desc(t.recordedAt)])
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Future<int> addMeasurement({
+    required double waistCm,
+    required double neckCm,
+    DateTime? recordedAt,
+  }) {
+    return db.into(db.measurements).insert(
+          MeasurementsCompanion.insert(
+            waistCm: waistCm,
+            neckCm: neckCm,
+            recordedAt: recordedAt != null
+                ? Value(recordedAt)
+                : const Value.absent(),
+          ),
+        );
+  }
+
+  // --- Strength Progress ---
+
+  Future<List<ExerciseSet>> getAllStrengthSets() {
+    return (db.select(db.exerciseSets)
+          ..where((t) => t.category.equals('strength'))
+          ..orderBy([(t) => OrderingTerm.asc(t.loggedAt)]))
+        .get();
+  }
+
   // --- Weekly Summary ---
 
   Future<List<({String date, double kcal, double carbs, double protein, double fat})>>

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remah/core/services/ai_provider_config.dart';
+import 'package:remah/core/services/body_metrics.dart';
 import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
@@ -235,6 +236,42 @@ void main() {
     expect(await repo.getWaterGlassesForDate('2026-12-29'), 2);
     await repo.undoLastWaterGlass('2026-12-29');
     expect(await repo.getWaterGlassesForDate('2026-12-29'), 1);
+  });
+
+  test('BodyMetrics calculates Kemenkes BMI, US Navy BF%, BMI fallback, and stages',
+      () {
+    // Kemenkes BMI categories
+    final bmi = BodyMetrics.calculateBmi(weightKg: 68.4, heightCm: 170)!;
+    expect(bmi, closeTo(23.67, 0.05));
+    expect(BodyMetrics.kemenkesCategory(bmi), 'Normal');
+    expect(BodyMetrics.kemenkesCategory(16.5), 'Sangat kurus');
+    expect(BodyMetrics.kemenkesCategory(18.0), 'Kurus');
+    expect(BodyMetrics.kemenkesCategory(26.0), 'Gemuk');
+    expect(BodyMetrics.kemenkesCategory(29.0), 'Obesitas');
+
+    // US Navy male formula (85cm waist, 38cm neck, 175cm height -> ~16-17% ±3)
+    final navy = BodyMetrics.usNavyMale(
+      waistCm: 85,
+      neckCm: 38,
+      heightCm: 175,
+    )!;
+    expect(navy.fromMeasurements, isTrue);
+    expect(navy.midpoint, closeTo(16.5, 1.5));
+    expect(navy.high - navy.low, closeTo(6.0, 0.5));
+
+    // Reject waist <= neck
+    expect(
+      BodyMetrics.usNavyMale(waistCm: 38, neckCm: 38, heightCm: 175),
+      isNull,
+    );
+
+    // BMI + age fallback (±5 points)
+    final fallback = BodyMetrics.fromBmiAndAge(bmi: 23.7, ageYears: 25)!;
+    expect(fallback.fromMeasurements, isFalse);
+    expect(fallback.high - fallback.low, closeTo(10.0, 0.5));
+
+    // ACE stages covered by 18-26% -> stages 3 (18-24) and 4 (25-29)
+    expect(BodyMetrics.stagesForRange(18, 26), [3, 4]);
   });
 
   testWidgets('Vertigo shell renders all 5 tabs', (tester) async {

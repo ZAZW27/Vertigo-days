@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
+import 'package:remah/core/services/body_metrics.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -26,6 +27,7 @@ class _WeightScreenState extends State<WeightScreen> {
   int _rangeIndex = 1; // 0=Week, 1=Month, 2=Year, 3=All time
   List<Weight> _allWeights = [];
   UserSetting? _settings;
+  Measurement? _latestMeasurement;
 
   @override
   void initState() {
@@ -36,10 +38,12 @@ class _WeightScreenState extends State<WeightScreen> {
   Future<void> _load() async {
     final weights = await _repo.getWeights();
     final settings = await widget.db.getSettings();
+    final measurement = await _repo.getLatestMeasurement();
     if (!mounted) return;
     setState(() {
       _allWeights = weights;
       _settings = settings;
+      _latestMeasurement = measurement;
     });
   }
 
@@ -115,13 +119,26 @@ class _WeightScreenState extends State<WeightScreen> {
       deltaText = '$sign${diff.toStringAsFixed(1)} kg';
     }
 
-    // Live BMI for the Body card (Screen 30)
+    // Live BMI & body fat range for the Body card (Screen 30)
     String bodySubtitle = 'Add weight & height to see BMI & body fat';
-    if (latest != null && heightCm != null && heightCm > 0) {
-      final m = heightCm / 100.0;
-      final bmi = latest.weightKg / (m * m);
+    final bmi = BodyMetrics.calculateBmi(
+      weightKg: latest?.weightKg,
+      heightCm: heightCm,
+    );
+    if (bmi != null) {
+      final bf = (_latestMeasurement != null && heightCm != null)
+          ? BodyMetrics.usNavyMale(
+              waistCm: _latestMeasurement!.waistCm,
+              neckCm: _latestMeasurement!.neckCm,
+              heightCm: heightCm,
+            )
+          : BodyMetrics.fromBmiAndAge(
+              bmi: bmi,
+              ageYears: BodyMetrics.ageFromBirthDate(_settings?.birthDate),
+            );
+      final bfPart = bf != null ? ' · Est. ${bf.rangeText}' : '';
       bodySubtitle =
-          'BMI ${bmi.toStringAsFixed(1)} (${_kemenkesBand(bmi)}) · Tap for Body detail';
+          'BMI ${bmi.toStringAsFixed(1)} (${BodyMetrics.kemenkesCategory(bmi)})$bfPart';
     }
 
     return Column(
