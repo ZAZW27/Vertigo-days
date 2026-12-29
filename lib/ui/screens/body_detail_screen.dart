@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:remah/core/services/body_metrics.dart';
@@ -141,20 +142,54 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
     );
   }
 
-  Future<void> _openMeasurementsSheet() async {
+  Future<void> _openMeasurementsSheet({
+    double? presetWaist,
+    double? presetNeck,
+    String? presetNote,
+  }) async {
     final latest = _measurements.firstOrNull;
     final result = await showModalBottomSheet<({double waist, double neck})>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _MeasurementsSheet(
-        initialWaist: latest?.waistCm,
-        initialNeck: latest?.neckCm,
+        initialWaist: presetWaist ?? latest?.waistCm,
+        initialNeck: presetNeck ?? latest?.neckCm,
+        presetNote: presetNote,
       ),
     );
     if (result != null) {
       await _repo.addMeasurement(
         waistCm: result.waist,
         neckCm: result.neck,
+      );
+      await _load();
+    }
+  }
+
+  Future<void> _estimateFromFocusedStage(BodyFatStage stage) async {
+    final heightCm = _settings?.heightCm ?? 170.0;
+    final est = BodyMetrics.estimateMeasurementsForStage(
+      stage: stage.stage,
+      heightCm: heightCm,
+    );
+    await _openMeasurementsSheet(
+      presetWaist: est.waistCm,
+      presetNeck: est.neckCm,
+      presetNote:
+          'Estimated from ${stage.label} (${stage.rangeText}) at ${heightCm.round()} cm — adjust if you measure later.',
+    );
+  }
+
+  Future<void> _quickEditHeight() async {
+    final result = await showDialog<double>(
+      context: context,
+      builder: (_) => _QuickHeightDialog(
+        initialHeight: _settings?.heightCm ?? 170,
+      ),
+    );
+    if (result != null && result > 0) {
+      await _repo.updateSettings(
+        UserSettingsCompanion(heightCm: Value(result)),
       );
       await _load();
     }
@@ -224,6 +259,7 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
         bmi != null ? BodyMetrics.bmiScaleMarkerFraction(bmi) : null;
 
     return RemahSurfaceCard(
+      onTap: _quickEditHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -337,6 +373,7 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
             : 'Swipe to compare. Your range covers stages ${coveredStages.first} and ${coveredStages.last}.';
 
     return RemahSurfaceCard(
+      onTap: _quickEditHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -442,7 +479,30 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
+          Center(
+            child: RemahTapScale(
+              onTap: () => _estimateFromFocusedStage(focused),
+              haptic: true,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: RemahColors.onSurface10,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: RemahColors.accent32),
+                ),
+                child: Text(
+                  'Use ${focused.label} to estimate waist & neck',
+                  style: RemahTypography.caption.copyWith(
+                    color: RemahColors.accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
           Center(
             child: Text(
               stageHint,
@@ -474,6 +534,7 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
         : <double>[];
 
     return RemahSurfaceCard(
+      onTap: _quickEditHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -612,10 +673,15 @@ class _BmiBand extends StatelessWidget {
 
 /// Measurements bottom sheet (male only: waist & neck; hints placed above Save).
 class _MeasurementsSheet extends StatefulWidget {
-  const _MeasurementsSheet({this.initialWaist, this.initialNeck});
+  const _MeasurementsSheet({
+    this.initialWaist,
+    this.initialNeck,
+    this.presetNote,
+  });
 
   final double? initialWaist;
   final double? initialNeck;
+  final String? presetNote;
 
   @override
   State<_MeasurementsSheet> createState() => _MeasurementsSheetState();
@@ -692,6 +758,14 @@ class _MeasurementsSheetState extends State<_MeasurementsSheet> {
             'Measurements',
             style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
           ),
+          if (widget.presetNote != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              widget.presetNote!,
+              style:
+                  RemahTypography.caption.copyWith(color: RemahColors.accent),
+            ),
+          ],
           const SizedBox(height: 14),
           _field('Waist', _waistC),
           const SizedBox(height: 10),
@@ -730,6 +804,66 @@ class _MeasurementsSheetState extends State<_MeasurementsSheet> {
           RemahPrimaryButton(label: 'Save', onPressed: _save),
         ],
       ),
+    );
+  }
+}
+
+class _QuickHeightDialog extends StatefulWidget {
+  const _QuickHeightDialog({required this.initialHeight});
+
+  final double initialHeight;
+
+  @override
+  State<_QuickHeightDialog> createState() => _QuickHeightDialogState();
+}
+
+class _QuickHeightDialogState extends State<_QuickHeightDialog> {
+  late final TextEditingController _c = TextEditingController(
+    text: widget.initialHeight.round().toString(),
+  );
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: RemahColors.surface,
+      title: Text(
+        'Height (cm)',
+        style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
+      ),
+      content: TextField(
+        controller: _c,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        autofocus: true,
+        style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
+        cursorColor: RemahColors.accent,
+        decoration: const InputDecoration(
+          suffixText: 'cm',
+          suffixStyle: RemahTypography.label,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel', style: RemahTypography.label),
+        ),
+        TextButton(
+          onPressed: () {
+            final v = double.tryParse(_c.text.trim().replaceAll(',', '.'));
+            if (v != null && v > 0) Navigator.of(context).pop(v);
+          },
+          child: Text(
+            'Save',
+            style:
+                RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
+          ),
+        ),
+      ],
     );
   }
 }

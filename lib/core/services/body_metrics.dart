@@ -131,4 +131,32 @@ abstract final class BodyMetrics {
     }
     return covered.isEmpty ? [3] : covered;
   }
+
+  /// Reverse-estimates typical male waist & neck (cm) for a chosen visual stage (1..5)
+  /// when the user doesn't have a measuring tape handy.
+  /// Solved directly from the US Navy male formula so saving them reproduces the stage range.
+  static ({double waistCm, double neckCm}) estimateMeasurementsForStage({
+    required int stage,
+    required double heightCm,
+  }) {
+    final safeHeight = heightCm > 100 ? heightCm : 170.0;
+    const midpoints = <int, double>{
+      1: 11.0,
+      2: 15.5,
+      3: 21.0,
+      4: 27.0,
+      5: 34.0,
+    };
+    final targetBf = midpoints[stage.clamp(1, 5)] ?? 21.0;
+    final neckCm = (0.215 * safeHeight + (stage - 2) * 1.1).clamp(32.0, 48.0);
+    final logH = math.log(safeHeight) / math.ln10;
+    final logDiff =
+        (1.0324 + 0.15456 * logH - (495.0 / (targetBf + 450.0))) / 0.19077;
+    final diff = math.pow(10.0, logDiff).toDouble().clamp(15.0, 120.0);
+    final waistCm = neckCm + diff;
+    return (
+      waistCm: double.parse(waistCm.toStringAsFixed(1)),
+      neckCm: double.parse(neckCm.toStringAsFixed(1)),
+    );
+  }
 }

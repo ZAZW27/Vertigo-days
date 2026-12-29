@@ -272,6 +272,20 @@ void main() {
 
     // ACE stages covered by 18-26% -> stages 3 (18-24) and 4 (25-29)
     expect(BodyMetrics.stagesForRange(18, 26), [3, 4]);
+
+    // Reverse stage -> estimated waist/neck round-trips back to the chosen stage
+    final estStage4 = BodyMetrics.estimateMeasurementsForStage(
+      stage: 4,
+      heightCm: 175,
+    );
+    expect(estStage4.waistCm, greaterThan(estStage4.neckCm));
+    final roundTrip = BodyMetrics.usNavyMale(
+      waistCm: estStage4.waistCm,
+      neckCm: estStage4.neckCm,
+      heightCm: 175,
+    )!;
+    expect(roundTrip.midpoint, closeTo(27.0, 0.5));
+    expect(BodyMetrics.stagesForRange(roundTrip.low, roundTrip.high), contains(4));
   });
 
   testWidgets('Vertigo shell renders all 5 tabs', (tester) async {
