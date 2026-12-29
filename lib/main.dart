@@ -26,7 +26,7 @@ class RemahApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Remah',
+      title: 'Vertigo',
       debugShowCheckedModeBanner: false,
       theme: buildRemahTheme(),
       home: AppShell(db: db),

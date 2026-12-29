@@ -23,7 +23,7 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const RemahPageHeader(title: 'Welcome to Remah'),
+            const RemahPageHeader(title: 'Welcome to Vertigo'),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),

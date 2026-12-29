@@ -6,12 +6,12 @@ import 'package:intl/intl.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 
-/// Compact diagonal circular wheel date header matching the DIARY REVISIONS layout.
-///
-/// - Upper-left: "Today," + "Dec 2026" (tap anywhere on this area to open the calendar).
-/// - Diagonal arc: more past days above, selected gold circle shifted lower,
-///   and only 1 future day visible on the lower-left.
-/// - Each past/selected day circle carries a brief status/note beside it.
+/// Compact diagonal circular wheel date header:
+/// - Upper-left: editorial drop-cap date ("T" large + "oday,"/"omorrow,"/"esterday," smaller)
+///   + "Dec 2026" underneath (tap anywhere here to open the calendar picker).
+/// - Diagonal arc: 5 circular day chips (-2, -1, 0, +1, +2) with selected day
+///   larger & gold, filling the lower-left slot cleanly.
+/// - Brief daily summary right beside each past & selected circle.
 class RemahDateWheel extends StatefulWidget {
   const RemahDateWheel({
     super.key,
@@ -134,24 +134,53 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     return 'No logs';
   }
 
+  Widget _buildDropCapTitle(String text) {
+    final lead = text.substring(0, 1);
+    final rest = text.substring(1);
+    return RichText(
+      maxLines: 1,
+      text: TextSpan(
+        children: [
+          TextSpan(
+            text: lead,
+            style: RemahTypography.title.copyWith(
+              fontSize: 22,
+              height: 1.05,
+              color: RemahColors.text,
+            ),
+          ),
+          TextSpan(
+            text: rest,
+            style: RemahTypography.bodyStrong.copyWith(
+              fontSize: 13,
+              height: 1.05,
+              color: RemahColors.text,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeOffset = _wheelPos.round();
     final activeDate = _dateForOffset(activeOffset);
     final monthYear = DateFormat('MMM yyyy').format(activeDate);
 
-    // Show 2 past days above, selected day shifted lower, and only 1 future day below-left.
+    // 5 circles along the diagonal arc (-2, -1, 0, +1, +2) filling the lower-left slot
     final visibleOffsets = <int>[
       activeOffset - 2,
       activeOffset - 1,
       activeOffset,
       activeOffset + 1,
+      activeOffset + 2,
     ];
 
-    const double wheelHeight = 136;
-    const double centerX = 34;
-    const double centerY = 34;
-    const double radius = 88;
+    const double wheelHeight = 152;
+    const double centerX = 28;
+    const double centerY = 36;
+    const double radius = 96;
 
     return ClipRect(
       child: SizedBox(
@@ -159,7 +188,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
         width: double.infinity,
         child: Stack(
           children: [
-            // Upper-left: "Today, Dec 2026" tap target -> opens calendar picker
+            // Upper-left: drop-cap "Today," / "Tomorrow," / "Yesterday," + "Dec 2026"
             Positioned(
               left: 16,
               top: 16,
@@ -172,36 +201,31 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      RemahFadeSlideSwitcher(
+                        vertical: true,
+                        child: KeyedSubtree(
+                          key: ValueKey(_primaryTitle(activeDate)),
+                          child: _buildDropCapTitle(_primaryTitle(activeDate)),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          RemahFadeSlideSwitcher(
-                            vertical: true,
-                            child: Text(
-                              _primaryTitle(activeDate),
-                              key: ValueKey(_primaryTitle(activeDate)),
-                              style: RemahTypography.title.copyWith(
-                                fontSize: 21,
-                                height: 25 / 21,
-                                color: RemahColors.text,
-                              ),
+                          Text(
+                            monthYear,
+                            style: RemahTypography.label.copyWith(
+                              fontSize: 11.5,
+                              color: RemahColors.text64,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                          const SizedBox(width: 2),
                           const Icon(
                             Icons.keyboard_arrow_down_rounded,
-                            size: 18,
+                            size: 15,
                             color: RemahColors.text64,
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        monthYear,
-                        style: RemahTypography.label.copyWith(
-                          color: RemahColors.text64,
-                          fontWeight: FontWeight.w600,
-                        ),
                       ),
                       if (activeOffset != 0) ...[
                         const SizedBox(height: 4),
@@ -232,9 +256,8 @@ class _RemahDateWheelState extends State<RemahDateWheel>
               ),
             ),
 
-            // Diagonal curved wheel gesture region
+            // Diagonal curved wheel gesture region + per-day brief summaries
             Positioned.fill(
-              left: 36,
               right: 44,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
@@ -245,14 +268,13 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                   children: visibleOffsets.map((offset) {
                     final delta = offset - _wheelPos; // 0 = focal selected
                     final dist = delta.abs();
-                    final angle = 0.68 + delta * 0.52;
+                    final angle = 0.62 + delta * 0.46;
 
-                    final x = centerX + radius * math.cos(angle) - 36;
+                    final x = centerX + radius * math.cos(angle);
                     final y = centerY + radius * math.sin(angle);
 
-                    // Compact circles: 46 selected, 34-36 surrounding
-                    final size = (46.0 - (dist.clamp(0.0, 2.0) * 6.5));
-                    final opacity = (1.0 - (dist * 0.24)).clamp(0.38, 1.0);
+                    final size = (46.0 - (dist.clamp(0.0, 2.0) * 8.0));
+                    final opacity = (1.0 - (dist * 0.24)).clamp(0.34, 1.0);
                     final isSelected = dist < 0.35;
                     final isToday = offset == 0;
                     final isUpcoming = offset > 0;
@@ -287,7 +309,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                               GestureDetector(
                                 onTap: () => _animateTo(offset.toDouble()),
                                 child: SizedBox(
-                                  width: 145,
+                                  width: 150,
                                   child: Text(
                                     _summaryFor(key, offset),
                                     maxLines: 1,
@@ -318,7 +340,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
             if (widget.trailing != null)
               Positioned(
                 right: 8,
-                top: 6,
+                top: 8,
                 child: widget.trailing!,
               ),
           ],
@@ -391,7 +413,7 @@ class _CircularDayChip extends StatelessWidget {
               Text(
                 weekday,
                 style: RemahTypography.caption.copyWith(
-                  fontSize: (9.0 * scaleFactor).clamp(7.5, 9.0),
+                  fontSize: (9.0 * scaleFactor).clamp(7.0, 9.0),
                   height: 1.1,
                   color: weekdayColor,
                 ),
@@ -399,7 +421,7 @@ class _CircularDayChip extends StatelessWidget {
               Text(
                 day,
                 style: RemahTypography.number.copyWith(
-                  fontSize: (14.0 * scaleFactor).clamp(11.0, 14.0),
+                  fontSize: (14.0 * scaleFactor).clamp(10.5, 14.0),
                   height: 1.15,
                   color: dayColor,
                 ),
