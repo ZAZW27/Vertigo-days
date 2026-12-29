@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
+import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
+import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/screens/sub_screens.dart';
+import 'package:remah/ui/widgets/food_sheets.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 import 'package:remah/ui/widgets/remah_date_wheel.dart';
 
@@ -18,26 +21,78 @@ class DiaryScreen extends StatefulWidget {
 }
 
 class _DiaryScreenState extends State<DiaryScreen> {
+  late final VertigoRepository _repo = VertigoRepository(widget.db);
   DateTime _selectedDate = DateTime.now();
   int _dateDirection = 1;
   final _inputController = TextEditingController();
   bool _hasText = false;
 
+  UserSetting? _settings;
+  List<DiaryEntryWithItems> _entries = [];
+  int _waterGlasses = 0;
+  List<Food> _recentFoods = [];
+  List<Favorite> _favorites = [];
+  List<Food> _suggestions = [];
+  Map<String, String> _daySummaries = {};
+  Set<String> _overGoalDates = {};
+
+  String get _dateKey => DateFormat('yyyy-MM-dd').format(_selectedDate);
+
   @override
   void initState() {
     super.initState();
-    _inputController.addListener(() {
-      final nonEmpty = _inputController.text.trim().isNotEmpty;
-      if (nonEmpty != _hasText) {
-        setState(() => _hasText = nonEmpty);
-      }
-    });
+    _inputController.addListener(_onInputChanged);
+    _loadAll();
   }
 
   @override
   void dispose() {
+    _inputController.removeListener(_onInputChanged);
     _inputController.dispose();
     super.dispose();
+  }
+
+  Future<void> _onInputChanged() async {
+    final text = _inputController.text;
+    final nonEmpty = text.trim().isNotEmpty;
+    if (nonEmpty != _hasText) {
+      setState(() => _hasText = nonEmpty);
+    }
+
+    // Extract the last comma/"dan"/"and"-separated token for live FTS5 autocomplete
+    final lastToken = text
+        .split(RegExp(r'(?:,|\band\b|\bdan\b)', caseSensitive: false))
+        .last
+        .trim();
+    if (lastToken.length < 2) {
+      if (_suggestions.isNotEmpty) setState(() => _suggestions = []);
+      return;
+    }
+    final matches = await _repo.searchFoods(lastToken, limit: 6);
+    if (!mounted) return;
+    setState(() => _suggestions = matches);
+  }
+
+  Future<void> _loadAll() async {
+    final settings = await widget.db.getSettings();
+    final entries = await _repo.getEntriesForDate(_dateKey);
+    final water = await _repo.getWaterGlassesForDate(_dateKey);
+    final recent = await _repo.getRecentFoods(limit: 8);
+    final favs = await _repo.getFavorites();
+    final summaries =
+        await _repo.getDailySummaryLabels(calorieGoal: settings.calorieGoal);
+    final overGoal =
+        await _repo.getOverGoalDates(calorieGoal: settings.calorieGoal);
+    if (!mounted) return;
+    setState(() {
+      _settings = settings;
+      _entries = entries;
+      _waterGlasses = water;
+      _recentFoods = recent;
+      _favorites = favs;
+      _daySummaries = summaries;
+      _overGoalDates = overGoal;
+    });
   }
 
   void _selectDate(DateTime next) {
@@ -49,6 +104,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
       _dateDirection = nextClean.isAfter(prevClean) ? 1 : -1;
       _selectedDate = nextClean;
     });
+    _loadAll();
   }
 
   Future<void> _pickDate() async {
@@ -76,15 +132,247 @@ class _DiaryScreenState extends State<DiaryScreen> {
     }
   }
 
+  Future<void> _quickLogFood(Food food, {double? presetGrams}) async {
+    final portions = await _repo.getPortions(food.id);
+    if (!mounted) return;
+    final selection = await showAmountSheet(
+      context,
+      food: food,
+      portions: portions,
+      initialGrams: presetGrams,
+    );
+    if (selection == null) return;
+    final draft = PendingFoodDraft.fromFood(
+      food,
+      grams: selection.grams,
+      portionLabel: selection.portionLabel,
+    );
+    await _repo.createFoodEntry(
+      entryDate: _dateKey,
+      rawText: selection.portionLabel != null
+          ? '${selection.portionLabel} ${food.name}'
+          : '${selection.grams.round()}g ${food.name}',
+      items: [draft],
+    );
+    _inputController.clear();
+    setState(() => _suggestions = []);
+    await _loadAll();
+  }
+
+  Future<void> _submitInput() async {
+    final raw = _inputController.text.trim();
+    if (raw.isEmpty) return;
+
+    final parsedItems = FoodInputParser.parse(raw);
+    if (parsedItems.isEmpty) return;
+
+    final drafts = <PendingFoodDraft>[];
+
+    for (final parsed in parsedItems) {
+      Food? chosenFood;
+
+      // 1. Check vague group (e.g. "nasi goreng", "mie goreng", "bakso")
+      final variants = await _repo.findVariantsForVagueQuery(parsed.query);
+      if (variants.isNotEmpty && mounted) {
+        final wantSpecific =
+            await showVagueFoodSheet(context, query: parsed.query);
+        if (wantSpecific == null) return; // cancelled
+        if (wantSpecific) {
+          if (!mounted) return;
+          chosenFood = await showVariantPickerSheet(
+            context,
+            title: parsed.query,
+            variants: variants,
+          );
+          if (chosenFood == null) return;
+        } else {
+          chosenFood = variants.firstWhere(
+            (v) => v.isGeneric,
+            orElse: () => variants.first,
+          );
+        }
+      }
+
+      // 2. Local FTS5 search
+      if (chosenFood == null) {
+        final matches = await _repo.searchFoods(parsed.query, limit: 5);
+        if (matches.isNotEmpty) {
+          chosenFood = matches.first;
+        }
+      }
+
+      // 3. Unknown locally -> manual entry or Pending lookup
+      if (chosenFood == null) {
+        if (!mounted) return;
+        final unknownDraft = await showUnknownFoodSheet(
+          context,
+          repo: _repo,
+          query: parsed.query,
+          parsedGrams: parsed.grams,
+        );
+        if (unknownDraft == null) return;
+        drafts.add(unknownDraft);
+        continue;
+      }
+
+      // 4. Resolve grams (direct grams, parsed portion unit, or Amount sheet)
+      final portions = await _repo.getPortions(chosenFood.id);
+      double? grams = parsed.grams;
+      String? portionLabel;
+
+      if (grams == null && parsed.unit != null) {
+        final matchedPortion = portions
+            .where((p) => p.label.toLowerCase().contains(parsed.unit!))
+            .firstOrNull;
+        if (matchedPortion != null) {
+          final qty = parsed.quantity ?? 1.0;
+          grams = matchedPortion.grams * qty;
+          portionLabel = qty == 1
+              ? matchedPortion.label
+              : '${qty == qty.roundToDouble() ? qty.round() : qty} ${parsed.unit}';
+        }
+      }
+
+      if (grams == null) {
+        if (!mounted) return;
+        final selection = await showAmountSheet(
+          context,
+          food: chosenFood,
+          portions: portions,
+        );
+        if (selection == null) return;
+        grams = selection.grams;
+        portionLabel = selection.portionLabel;
+      }
+
+      drafts.add(
+        PendingFoodDraft.fromFood(
+          chosenFood,
+          grams: grams,
+          portionLabel: portionLabel,
+        ),
+      );
+    }
+
+    if (drafts.isEmpty) return;
+
+    await _repo.createFoodEntry(
+      entryDate: _dateKey,
+      rawText: raw,
+      items: drafts,
+    );
+    _inputController.clear();
+    setState(() => _suggestions = []);
+    await _loadAll();
+  }
+
+  Future<void> _editEntryItem(EntryItem item) async {
+    final controller = TextEditingController(
+      text: item.grams != null ? item.grams!.round().toString() : '100',
+    );
+    final updated = await showDialog<double>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: RemahColors.surface,
+        title: Text(
+          'Edit ${item.name}',
+          style: RemahTypography.title.copyWith(color: RemahColors.onSurface),
+        ),
+        content: TextField(
+          controller: controller,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          autofocus: true,
+          style: RemahTypography.body.copyWith(color: RemahColors.onSurface),
+          cursorColor: RemahColors.accent,
+          decoration: const InputDecoration(
+            labelText: 'Grams',
+            labelStyle: RemahTypography.label,
+            suffixText: 'g',
+            suffixStyle: RemahTypography.label,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel', style: RemahTypography.label),
+          ),
+          TextButton(
+            onPressed: () {
+              final v =
+                  double.tryParse(controller.text.trim().replaceAll(',', '.'));
+              if (v != null && v > 0) Navigator.of(context).pop(v);
+            },
+            child: Text(
+              'Save',
+              style:
+                  RemahTypography.bodyStrong.copyWith(color: RemahColors.accent),
+            ),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (updated != null) {
+      await _repo.updateEntryItemGrams(item, updated);
+      await _loadAll();
+    }
+  }
+
+  Future<void> _deleteEntry(int entryId) async {
+    await _repo.deleteEntry(entryId);
+    await _loadAll();
+  }
+
+  Future<void> _toggleStarForItem(EntryItem item) async {
+    if (item.foodId == null) return;
+    final food = await (widget.db.select(widget.db.foods)
+          ..where((t) => t.id.equals(item.foodId!)))
+        .getSingleOrNull();
+    if (food == null) return;
+    await _repo.toggleFoodFavorite(food, defaultGrams: item.grams ?? 100);
+    await _loadAll();
+  }
+
+  DayTotals get _totals {
+    double foodKcal = 0;
+    double carbs = 0;
+    double protein = 0;
+    double fat = 0;
+    for (final e in _entries) {
+      if (e.entry.entryType == 'food') {
+        foodKcal += e.totalKcal;
+        carbs += e.totalCarbs;
+        protein += e.totalProtein;
+        fat += e.totalFat;
+      }
+    }
+    return DayTotals(
+      foodKcal: foodKcal,
+      exerciseKcal: 0,
+      carbsG: carbs,
+      proteinG: protein,
+      fatG: fat,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final dateKey = DateFormat('yyyy-MM-dd').format(_selectedDate);
+    final settings = _settings;
+    final kcalGoal = settings?.calorieGoal ?? 2000;
+    final carbsGoal = settings?.carbsGoalG ?? 250;
+    final proteinGoal = settings?.proteinGoalG ?? 100;
+    final fatGoal = settings?.fatGoalG ?? 65;
+    final waterGoal = settings?.waterGoalGlasses ?? 8;
+    final totals = _totals;
+
     return Column(
       children: [
         RemahDateWheel(
           selectedDate: _selectedDate,
           onSelectDate: _selectDate,
           onOpenCalendar: _pickDate,
+          daySummaries: _daySummaries,
+          overGoalDates: _overGoalDates,
           trailing: RemahTapScale(
             onTap: () {
               Navigator.of(context).push(
@@ -106,27 +394,40 @@ class _DiaryScreenState extends State<DiaryScreen> {
           child: RemahFadeSlideSwitcher(
             direction: _dateDirection,
             child: ListView(
-              key: ValueKey(dateKey),
+              key: ValueKey(_dateKey),
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
               children: [
-                _buildCaloriesCard(),
+                _buildCaloriesCard(totals, kcalGoal),
                 const SizedBox(height: 8),
-                _buildMacrosCard(),
+                _buildMacrosCard(totals, carbsGoal, proteinGoal, fatGoal),
                 const SizedBox(height: 8),
-                _buildWaterCard(),
-                const SizedBox(height: 24),
-                _buildEmptyDiaryState(),
+                _buildWaterCard(waterGoal),
+                const SizedBox(height: 14),
+                if (_entries.isEmpty)
+                  _buildEmptyDiaryState()
+                else
+                  ..._entries.map(
+                    (e) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _buildEntryCard(e, kcalGoal),
+                    ),
+                  ),
               ],
             ),
           ),
         ),
-        _buildRecentChips(),
+        if (_suggestions.isNotEmpty) _buildSuggestionsBar(),
+        if (_suggestions.isEmpty) _buildRecentChips(),
         _buildChatInputBar(),
       ],
     );
   }
 
-  Widget _buildCaloriesCard() {
+  Widget _buildCaloriesCard(DayTotals totals, int goal) {
+    final fmt = NumberFormat('#,###');
+    final eaten = totals.foodKcal.round();
+    final exercise = totals.exerciseKcal.round();
+    final remaining = totals.remainingKcal(goal).round();
     return RemahSurfaceCard(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       child: Column(
@@ -136,25 +437,43 @@ class _DiaryScreenState extends State<DiaryScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(S.calories, style: RemahTypography.bodyStrong),
-              Text('${S.goal} 2,000 kcal', style: RemahTypography.label),
+              Text('${S.goal} ${fmt.format(goal)} kcal',
+                  style: RemahTypography.label),
             ],
           ),
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(child: _CalorieStat(value: '0', label: S.food)),
-              Expanded(child: _CalorieStat(value: '0', label: S.exercise)),
-              Expanded(child: _CalorieStat(value: '2,000', label: S.remaining)),
+              Expanded(
+                child: _CalorieStat(value: fmt.format(eaten), label: S.food),
+              ),
+              Expanded(
+                child: _CalorieStat(
+                  value: fmt.format(exercise),
+                  label: S.exercise,
+                ),
+              ),
+              Expanded(
+                child: _CalorieStat(
+                  value: fmt.format(remaining),
+                  label: S.remaining,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          const RemahProgressBar(progress: 0),
+          RemahProgressBar(progress: goal > 0 ? eaten / goal : 0),
         ],
       ),
     );
   }
 
-  Widget _buildMacrosCard() {
+  Widget _buildMacrosCard(
+    DayTotals totals,
+    int carbsGoal,
+    int proteinGoal,
+    int fatGoal,
+  ) {
     return RemahSurfaceCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       child: Row(
@@ -162,24 +481,24 @@ class _DiaryScreenState extends State<DiaryScreen> {
           Expanded(
             child: _MacroColumn(
               label: S.carbs,
-              eaten: 0,
-              goal: 250,
+              eaten: totals.carbsG.round(),
+              goal: carbsGoal,
             ),
           ),
           const SizedBox(width: 16),
           Expanded(
             child: _MacroColumn(
               label: S.protein,
-              eaten: 0,
-              goal: 100,
+              eaten: totals.proteinG.round(),
+              goal: proteinGoal,
             ),
           ),
           const SizedBox(width: 16),
           Expanded(
             child: _MacroColumn(
               label: S.fat,
-              eaten: 0,
-              goal: 65,
+              eaten: totals.fatG.round(),
+              goal: fatGoal,
             ),
           ),
         ],
@@ -187,13 +506,14 @@ class _DiaryScreenState extends State<DiaryScreen> {
     );
   }
 
-  Widget _buildWaterCard() {
+  Widget _buildWaterCard(int goal) {
     return RemahSurfaceCard(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-      onTap: () {
-        Navigator.of(context).push(
+      onTap: () async {
+        await Navigator.of(context).push(
           RemahPageRoute(builder: (_) => WaterScreen(db: widget.db)),
         );
+        _loadAll();
       },
       child: Row(
         children: [
@@ -205,20 +525,185 @@ class _DiaryScreenState extends State<DiaryScreen> {
           const SizedBox(width: 10),
           Text(S.water, style: RemahTypography.bodyStrong),
           const SizedBox(width: 10),
-          Text('0 / 8 ${S.glasses}', style: RemahTypography.label),
+          Text('$_waterGlasses / $goal ${S.glasses}',
+              style: RemahTypography.label),
           const Spacer(),
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: RemahColors.accent,
-              borderRadius: BorderRadius.circular(16),
+          RemahTapScale(
+            onTap: () async {
+              await _repo.addWaterGlass(_dateKey);
+              _loadAll();
+            },
+            haptic: true,
+            scale: 0.9,
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: RemahColors.accent,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Icon(
+                Icons.add_rounded,
+                size: 18,
+                color: RemahColors.text,
+              ),
             ),
-            child: const Icon(
-              Icons.add_rounded,
-              size: 18,
-              color: RemahColors.text,
-            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEntryCard(DiaryEntryWithItems data, int kcalGoal) {
+    final timeStr = DateFormat('HH:mm').format(data.entry.loggedAt);
+    final fiberText =
+        data.totalFiber != null ? '${data.totalFiber!.toStringAsFixed(1)} g' : '-';
+    final sugarText =
+        data.totalSugar != null ? '${data.totalSugar!.toStringAsFixed(1)} g' : '-';
+    final favIds = _favorites.map((f) => f.foodId).whereType<int>().toSet();
+
+    return RemahSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Original typed text in small muted text (matches Figma)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  data.entry.rawText,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: RemahTypography.caption,
+                ),
+              ),
+              if (data.entry.status == 'pending')
+                const RemahNutrientChip(label: 'Pending lookup'),
+              if (data.entry.isAiEstimate) ...[
+                const SizedBox(width: 6),
+                const RemahNutrientChip(label: 'AI estimate'),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...data.items.map((item) {
+            final isPending = item.itemStatus == 'pending';
+            final isStarred =
+                item.foodId != null && favIds.contains(item.foodId);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(item.name, style: RemahTypography.bodyStrong),
+                      ),
+                      Text(
+                        item.grams != null ? '${item.grams!.round()} g' : '-',
+                        style: RemahTypography.label,
+                      ),
+                      if (item.foodId != null) ...[
+                        const SizedBox(width: 6),
+                        GestureDetector(
+                          onTap: () => _toggleStarForItem(item),
+                          child: Icon(
+                            isStarred
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            size: 18,
+                            color: isStarred
+                                ? RemahColors.accent
+                                : RemahColors.onSurface72,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  if (isPending)
+                    const Text(
+                      'Pending lookup — not counted in totals yet',
+                      style: RemahTypography.caption,
+                    )
+                  else
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        RemahNutrientChip(
+                          label: item.kcal != null
+                              ? '${item.kcal!.round()} kcal'
+                              : '- kcal',
+                        ),
+                        RemahNutrientChip(
+                          label: item.carbs != null
+                              ? 'C ${item.carbs!.round()}g'
+                              : 'C -',
+                        ),
+                        RemahNutrientChip(
+                          label: item.protein != null
+                              ? 'P ${item.protein!.round()}g'
+                              : 'P -',
+                        ),
+                        RemahNutrientChip(
+                          label: item.fat != null
+                              ? 'F ${item.fat!.round()}g'
+                              : 'F -',
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            );
+          }),
+          const Divider(color: RemahColors.onSurface14),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${data.totalKcal.round()} kcal',
+                style: RemahTypography.bodyStrong,
+              ),
+              Text(
+                'Fiber $fiberText · Sugar $sugarText',
+                style: RemahTypography.caption,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          RemahProgressBar(
+            progress: kcalGoal > 0 ? data.totalKcal / kcalGoal : 0,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(timeStr, style: RemahTypography.caption),
+              const Spacer(),
+              if (data.items.isNotEmpty &&
+                  data.items.first.itemStatus == 'ready')
+                GestureDetector(
+                  onTap: () => _editEntryItem(data.items.first),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    child: Text('Edit', style: RemahTypography.caption),
+                  ),
+                ),
+              GestureDetector(
+                onTap: () => _deleteEntry(data.entry.id),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8, top: 2, bottom: 2),
+                  child: Text(
+                    'Delete',
+                    style: RemahTypography.caption.copyWith(
+                      color: RemahColors.accent,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -227,15 +712,15 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
   Widget _buildEmptyDiaryState() {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 28),
+      padding: const EdgeInsets.symmetric(vertical: 24),
       child: Column(
         children: [
-          Icon(
+          const Icon(
             Icons.edit_note_rounded,
             size: 40,
             color: RemahColors.text48,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Text(
             S.nothingLoggedYet,
             style: RemahTypography.bodyStrong.copyWith(color: RemahColors.text),
@@ -247,6 +732,36 @@ class _DiaryScreenState extends State<DiaryScreen> {
             style: RemahTypography.label.copyWith(color: RemahColors.text64),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSuggestionsBar() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      constraints: const BoxConstraints(maxHeight: 168),
+      decoration: BoxDecoration(
+        color: RemahColors.surface,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: ListView.separated(
+        shrinkWrap: true,
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        itemCount: _suggestions.length,
+        separatorBuilder: (_, _) =>
+            const Divider(color: RemahColors.onSurface14, height: 1),
+        itemBuilder: (context, index) {
+          final food = _suggestions[index];
+          final kcalText = food.kcalPer100g != null
+              ? '${food.kcalPer100g!.round()} kcal / 100g'
+              : '- kcal / 100g';
+          return ListTile(
+            dense: true,
+            title: Text(food.name, style: RemahTypography.bodyStrong),
+            trailing: Text(kcalText, style: RemahTypography.caption),
+            onTap: () => _quickLogFood(food),
+          );
+        },
       ),
     );
   }
@@ -265,12 +780,85 @@ class _DiaryScreenState extends State<DiaryScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Center(
-            child: Text(
-              'Saved & recent foods will appear here in Phase 2',
-              style: RemahTypography.caption.copyWith(color: RemahColors.text48),
+          ..._favorites.take(3).map(
+                (fav) => Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Center(
+                    child: RemahTapScale(
+                      onTap: () async {
+                        if (fav.foodId == null) return;
+                        final food = await (widget.db.select(widget.db.foods)
+                              ..where((t) => t.id.equals(fav.foodId!)))
+                            .getSingleOrNull();
+                        if (food != null) {
+                          _quickLogFood(food, presetGrams: fav.defaultGrams);
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: RemahColors.dayFill,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: RemahColors.accent),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.star_rounded,
+                              size: 13,
+                              color: RemahColors.accent,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              fav.title,
+                              style: RemahTypography.label.copyWith(
+                                color: RemahColors.text,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ..._recentFoods.map(
+            (food) => Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Center(
+                child: RemahTapScale(
+                  onTap: () => _quickLogFood(food),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: RemahColors.dayFill,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: RemahColors.accent32),
+                    ),
+                    child: Text(
+                      food.name,
+                      style: RemahTypography.label.copyWith(
+                        color: RemahColors.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
+          if (_favorites.isEmpty && _recentFoods.isEmpty)
+            Center(
+              child: Text(
+                'Try "nasi goreng" or "telur rebus 2 butir"',
+                style:
+                    RemahTypography.caption.copyWith(color: RemahColors.text48),
+              ),
+            ),
         ],
       ),
     );
@@ -293,6 +881,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 controller: _inputController,
                 minLines: 1,
                 maxLines: 3,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _submitInput(),
                 style:
                     RemahTypography.body.copyWith(color: RemahColors.onSurface),
                 cursorColor: RemahColors.accent,
@@ -324,17 +914,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
               ),
             ),
             RemahTapScale(
-              onTap: _hasText
-                  ? () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Food & exercise logging activates in Phase 2.',
-                          ),
-                        ),
-                      );
-                    }
-                  : null,
+              onTap: _hasText ? _submitInput : null,
               haptic: true,
               scale: 0.92,
               child: AnimatedContainer(

@@ -1,0 +1,473 @@
+import 'package:drift/drift.dart';
+import 'package:remah/data/db/app_database.dart';
+
+class DiaryEntryWithItems {
+  const DiaryEntryWithItems({required this.entry, required this.items});
+
+  final Entry entry;
+  final List<EntryItem> items;
+
+  double get totalKcal => items
+      .where((i) => i.itemStatus == 'ready')
+      .fold(0.0, (sum, i) => sum + (i.kcal ?? 0));
+  double get totalCarbs => items
+      .where((i) => i.itemStatus == 'ready')
+      .fold(0.0, (sum, i) => sum + (i.carbs ?? 0));
+  double get totalProtein => items
+      .where((i) => i.itemStatus == 'ready')
+      .fold(0.0, (sum, i) => sum + (i.protein ?? 0));
+  double get totalFat => items
+      .where((i) => i.itemStatus == 'ready')
+      .fold(0.0, (sum, i) => sum + (i.fat ?? 0));
+
+  double? get totalFiber {
+    final vals = items
+        .where((i) => i.itemStatus == 'ready' && i.fiber != null)
+        .map((i) => i.fiber!);
+    return vals.isEmpty ? null : vals.reduce((a, b) => a + b);
+  }
+
+  double? get totalSugar {
+    final vals = items
+        .where((i) => i.itemStatus == 'ready' && i.sugar != null)
+        .map((i) => i.sugar!);
+    return vals.isEmpty ? null : vals.reduce((a, b) => a + b);
+  }
+}
+
+class DayTotals {
+  const DayTotals({
+    required this.foodKcal,
+    required this.exerciseKcal,
+    required this.carbsG,
+    required this.proteinG,
+    required this.fatG,
+  });
+
+  final double foodKcal;
+  final double exerciseKcal;
+  final double carbsG;
+  final double proteinG;
+  final double fatG;
+
+  double remainingKcal(int goal) => goal - foodKcal + exerciseKcal;
+}
+
+class PendingFoodDraft {
+  const PendingFoodDraft({
+    this.foodId,
+    required this.name,
+    this.portionLabel,
+    this.grams,
+    this.kcal,
+    this.protein,
+    this.carbs,
+    this.fat,
+    this.fiber,
+    this.sugar,
+    this.sodiumMg,
+    this.vitaminsJson,
+    this.mineralsJson,
+    this.source,
+    this.isAiEstimate = false,
+    this.itemStatus = 'ready',
+  });
+
+  final int? foodId;
+  final String name;
+  final String? portionLabel;
+  final double? grams;
+  final double? kcal;
+  final double? protein;
+  final double? carbs;
+  final double? fat;
+  final double? fiber;
+  final double? sugar;
+  final double? sodiumMg;
+  final String? vitaminsJson;
+  final String? mineralsJson;
+  final String? source;
+  final bool isAiEstimate;
+  final String itemStatus;
+
+  factory PendingFoodDraft.fromFood(
+    Food food, {
+    required double grams,
+    String? portionLabel,
+  }) {
+    final factor = grams / 100.0;
+    return PendingFoodDraft(
+      foodId: food.id,
+      name: food.name,
+      portionLabel: portionLabel,
+      grams: grams,
+      kcal: food.kcalPer100g != null ? food.kcalPer100g! * factor : null,
+      protein:
+          food.proteinPer100g != null ? food.proteinPer100g! * factor : null,
+      carbs: food.carbsPer100g != null ? food.carbsPer100g! * factor : null,
+      fat: food.fatPer100g != null ? food.fatPer100g! * factor : null,
+      fiber: food.fiberPer100g != null ? food.fiberPer100g! * factor : null,
+      sugar: food.sugarPer100g != null ? food.sugarPer100g! * factor : null,
+      sodiumMg:
+          food.sodiumMgPer100g != null ? food.sodiumMgPer100g! * factor : null,
+      vitaminsJson: food.vitaminsJson,
+      mineralsJson: food.mineralsJson,
+      source: food.source,
+      isAiEstimate: food.isAiEstimate,
+    );
+  }
+}
+
+class VertigoRepository {
+  VertigoRepository(this.db);
+
+  final AppDatabase db;
+
+  // --- Settings ---
+
+  Stream<UserSetting> watchSettings() {
+    return (db.select(db.userSettings)..where((t) => t.id.equals(1)))
+        .watchSingle();
+  }
+
+  Future<void> updateSettings(UserSettingsCompanion companion) async {
+    await (db.update(db.userSettings)..where((t) => t.id.equals(1)))
+        .write(companion);
+  }
+
+  Future<void> completeFirstLaunch({
+    required int calorieGoal,
+    required int carbsGoalG,
+    required int proteinGoalG,
+    required int fatGoalG,
+    required bool saveFoodsLocally,
+    double? initialWeightKg,
+  }) async {
+    await updateSettings(
+      UserSettingsCompanion(
+        calorieGoal: Value(calorieGoal),
+        carbsGoalG: Value(carbsGoalG),
+        proteinGoalG: Value(proteinGoalG),
+        fatGoalG: Value(fatGoalG),
+        saveFoodsLocally: Value(saveFoodsLocally),
+        onboardingCompleted: const Value(true),
+      ),
+    );
+    if (initialWeightKg != null && initialWeightKg > 0) {
+      await db.into(db.weights).insert(
+            WeightsCompanion.insert(weightKg: initialWeightKg),
+          );
+    }
+  }
+
+  // --- Foods & FTS5 ---
+
+  Future<List<Food>> searchFoods(String query, {int limit = 12}) async {
+    if (query.trim().isEmpty) {
+      return (db.select(db.foods)
+            ..where((t) => t.isSavedToLibrary.equals(true))
+            ..orderBy([
+              (t) => OrderingTerm.desc(t.lastUsedAt),
+              (t) => OrderingTerm.asc(t.name),
+            ])
+            ..limit(limit))
+          .get();
+    }
+    return db.searchFoodsFts(query, limit: limit);
+  }
+
+  Stream<List<Food>> watchSavedFoods() {
+    return (db.select(db.foods)
+          ..where((t) => t.isSavedToLibrary.equals(true))
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.lastUsedAt),
+            (t) => OrderingTerm.asc(t.name),
+          ]))
+        .watch();
+  }
+
+  Future<List<Food>> getRecentFoods({int limit = 8}) {
+    return (db.select(db.foods)
+          ..where(
+              (t) => t.isSavedToLibrary.equals(true) & t.lastUsedAt.isNotNull())
+          ..orderBy([(t) => OrderingTerm.desc(t.lastUsedAt)])
+          ..limit(limit))
+        .get();
+  }
+
+  Future<List<FoodPortion>> getPortions(int foodId) {
+    return (db.select(db.foodPortions)
+          ..where((t) => t.foodId.equals(foodId))
+          ..orderBy([(t) => OrderingTerm.desc(t.isDefault)]))
+        .get();
+  }
+
+  /// Checks if a query matches a vague generic group (e.g. "nasi goreng")
+  /// that has multiple variants in the local DB.
+  Future<List<Food>> findVariantsForVagueQuery(String query) async {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return [];
+    final variants = await (db.select(db.foods)
+          ..where((t) => t.genericGroup.lower().equals(normalized))
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.isGeneric),
+            (t) => OrderingTerm.asc(t.name),
+          ]))
+        .get();
+    return variants.length > 1 ? variants : [];
+  }
+
+  Future<int> saveCustomFood({
+    int? existingId,
+    required String name,
+    double? kcalPer100g,
+    double? proteinPer100g,
+    double? carbsPer100g,
+    double? fatPer100g,
+    double? fiberPer100g,
+    double? sugarPer100g,
+    String? benefitNote,
+    String? defaultPortionLabel,
+    double? defaultPortionGrams,
+  }) async {
+    final settings = await db.getSettings();
+    int id;
+    if (existingId != null) {
+      await (db.update(db.foods)..where((t) => t.id.equals(existingId))).write(
+        FoodsCompanion(
+          name: Value(name),
+          kcalPer100g: Value(kcalPer100g),
+          proteinPer100g: Value(proteinPer100g),
+          carbsPer100g: Value(carbsPer100g),
+          fatPer100g: Value(fatPer100g),
+          fiberPer100g: Value(fiberPer100g),
+          sugarPer100g: Value(sugarPer100g),
+          benefitNote: Value(benefitNote),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+      id = existingId;
+    } else {
+      id = await db.into(db.foods).insert(
+            FoodsCompanion.insert(
+              name: name,
+              kcalPer100g: Value(kcalPer100g),
+              proteinPer100g: Value(proteinPer100g),
+              carbsPer100g: Value(carbsPer100g),
+              fatPer100g: Value(fatPer100g),
+              fiberPer100g: Value(fiberPer100g),
+              sugarPer100g: Value(sugarPer100g),
+              benefitNote: Value(benefitNote),
+              source: const Value('user'),
+              isSavedToLibrary: Value(settings.saveFoodsLocally),
+            ),
+          );
+      if (defaultPortionLabel != null &&
+          defaultPortionLabel.isNotEmpty &&
+          defaultPortionGrams != null &&
+          defaultPortionGrams > 0) {
+        await db.into(db.foodPortions).insert(
+              FoodPortionsCompanion.insert(
+                foodId: id,
+                label: defaultPortionLabel,
+                grams: defaultPortionGrams,
+                isDefault: const Value(true),
+              ),
+            );
+      }
+    }
+    await db.syncFoodFts(id);
+    return id;
+  }
+
+  Future<void> deleteFood(int foodId) async {
+    await (db.delete(db.foods)..where((t) => t.id.equals(foodId))).go();
+    await db.syncFoodFts(foodId);
+  }
+
+  // --- Favorites ---
+
+  Stream<List<Favorite>> watchFavorites() {
+    return (db.select(db.favorites)
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .watch();
+  }
+
+  Future<List<Favorite>> getFavorites() {
+    return (db.select(db.favorites)
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .get();
+  }
+
+  Future<bool> isFoodFavorited(int foodId) async {
+    final row = await (db.select(db.favorites)
+          ..where((t) => t.foodId.equals(foodId) & t.kind.equals('food')))
+        .getSingleOrNull();
+    return row != null;
+  }
+
+  Future<void> toggleFoodFavorite(Food food, {double defaultGrams = 100}) async {
+    final existing = await (db.select(db.favorites)
+          ..where((t) => t.foodId.equals(food.id) & t.kind.equals('food')))
+        .getSingleOrNull();
+    if (existing != null) {
+      await (db.delete(db.favorites)..where((t) => t.id.equals(existing.id)))
+          .go();
+    } else {
+      await db.into(db.favorites).insert(
+            FavoritesCompanion.insert(
+              kind: const Value('food'),
+              title: food.name,
+              foodId: Value(food.id),
+              defaultGrams: Value(defaultGrams),
+            ),
+          );
+    }
+  }
+
+  // --- Diary Entries (snapshot-safe) ---
+
+  Future<int> createFoodEntry({
+    required String entryDate,
+    required String rawText,
+    required List<PendingFoodDraft> items,
+  }) async {
+    final hasPending = items.any((i) => i.itemStatus == 'pending');
+    final hasAi = items.any((i) => i.isAiEstimate);
+    final entryId = await db.into(db.entries).insert(
+          EntriesCompanion.insert(
+            entryDate: entryDate,
+            rawText: rawText,
+            entryType: const Value('food'),
+            status: Value(hasPending ? 'pending' : 'ready'),
+            isAiEstimate: Value(hasAi),
+          ),
+        );
+
+    final now = DateTime.now();
+    for (final item in items) {
+      await db.into(db.entryItems).insert(
+            EntryItemsCompanion.insert(
+              entryId: entryId,
+              foodId: Value(item.foodId),
+              name: item.name,
+              portionLabel: Value(item.portionLabel),
+              grams: Value(item.grams),
+              kcal: Value(item.kcal),
+              protein: Value(item.protein),
+              carbs: Value(item.carbs),
+              fat: Value(item.fat),
+              fiber: Value(item.fiber),
+              sugar: Value(item.sugar),
+              sodiumMg: Value(item.sodiumMg),
+              vitaminsJson: Value(item.vitaminsJson),
+              mineralsJson: Value(item.mineralsJson),
+              source: Value(item.source),
+              isAiEstimate: Value(item.isAiEstimate),
+              itemStatus: Value(item.itemStatus),
+            ),
+          );
+      if (item.foodId != null) {
+        await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
+            .write(FoodsCompanion(lastUsedAt: Value(now)));
+      }
+    }
+    return entryId;
+  }
+
+  Future<void> updateEntryItemGrams(EntryItem item, double newGrams) async {
+    if (newGrams <= 0) return;
+    final oldGrams = item.grams;
+    if (oldGrams != null && oldGrams > 0) {
+      final ratio = newGrams / oldGrams;
+      await (db.update(db.entryItems)..where((t) => t.id.equals(item.id)))
+          .write(
+        EntryItemsCompanion(
+          grams: Value(newGrams),
+          kcal: Value(item.kcal != null ? item.kcal! * ratio : null),
+          protein: Value(item.protein != null ? item.protein! * ratio : null),
+          carbs: Value(item.carbs != null ? item.carbs! * ratio : null),
+          fat: Value(item.fat != null ? item.fat! * ratio : null),
+          fiber: Value(item.fiber != null ? item.fiber! * ratio : null),
+          sugar: Value(item.sugar != null ? item.sugar! * ratio : null),
+          sodiumMg:
+              Value(item.sodiumMg != null ? item.sodiumMg! * ratio : null),
+        ),
+      );
+    }
+  }
+
+  Future<void> deleteEntry(int entryId) async {
+    await (db.delete(db.entries)..where((t) => t.id.equals(entryId))).go();
+  }
+
+  Future<List<DiaryEntryWithItems>> getEntriesForDate(String entryDate) async {
+    final entryRows = await (db.select(db.entries)
+          ..where((t) => t.entryDate.equals(entryDate))
+          ..orderBy([(t) => OrderingTerm.desc(t.loggedAt)]))
+        .get();
+    final results = <DiaryEntryWithItems>[];
+    for (final entry in entryRows) {
+      final items = await (db.select(db.entryItems)
+            ..where((t) => t.entryId.equals(entry.id)))
+          .get();
+      results.add(DiaryEntryWithItems(entry: entry, items: items));
+    }
+    return results;
+  }
+
+  Future<Map<String, String>> getDailySummaryLabels({
+    required int calorieGoal,
+  }) async {
+    final rows = await db.customSelect('''
+      SELECT e.entry_date AS d,
+             COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.kcal ELSE 0 END), 0) AS total_kcal,
+             COUNT(ei.id) AS item_count
+      FROM entries e
+      LEFT JOIN entry_items ei ON ei.entry_id = e.id
+      WHERE e.entry_type = 'food'
+      GROUP BY e.entry_date
+    ''').get();
+
+    final map = <String, String>{};
+    for (final row in rows) {
+      final d = row.read<String>('d');
+      final kcal = row.read<double>('total_kcal').round();
+      final count = row.read<int>('item_count');
+      if (count > 0) {
+        final diff = calorieGoal - kcal;
+        map[d] = diff >= 0 ? '$kcal kcal' : '$kcal kcal (+${-diff})';
+      }
+    }
+    return map;
+  }
+
+  Future<Set<String>> getOverGoalDates({required int calorieGoal}) async {
+    final rows = await db.customSelect('''
+      SELECT e.entry_date AS d,
+             COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.kcal ELSE 0 END), 0) AS total_kcal
+      FROM entries e
+      INNER JOIN entry_items ei ON ei.entry_id = e.id
+      WHERE e.entry_type = 'food'
+      GROUP BY e.entry_date
+      HAVING total_kcal > ?
+    ''', variables: [Variable.withInt(calorieGoal)]).get();
+
+    return rows.map((r) => r.read<String>('d')).toSet();
+  }
+
+  // --- Water (quick hook for Diary water card) ---
+
+  Future<int> getWaterGlassesForDate(String date) async {
+    final rows = await (db.select(db.waterLogs)
+          ..where((t) => t.logDate.equals(date)))
+        .get();
+    return rows.fold<int>(0, (sum, r) => sum + r.glasses);
+  }
+
+  Future<void> addWaterGlass(String date) async {
+    await db.into(db.waterLogs).insert(
+          WaterLogsCompanion.insert(logDate: date, glasses: const Value(1)),
+        );
+  }
+}

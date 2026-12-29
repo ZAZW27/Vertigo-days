@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/data/db/app_database.dart';
+import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/ui/screens/app_shell.dart';
+import 'package:remah/ui/screens/sub_screens.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,10 +21,40 @@ void main() {
   runApp(RemahApp(db: db));
 }
 
-class RemahApp extends StatelessWidget {
-  const RemahApp({super.key, required this.db});
+class RemahApp extends StatefulWidget {
+  const RemahApp({
+    super.key,
+    required this.db,
+    this.skipOnboardingForTest = false,
+  });
 
   final AppDatabase db;
+  final bool skipOnboardingForTest;
+
+  @override
+  State<RemahApp> createState() => _RemahAppState();
+}
+
+class _RemahAppState extends State<RemahApp> {
+  bool _ready = false;
+  bool _showOnboarding = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    await seedStarterFoodsIfEmpty(widget.db);
+    final settings = await widget.db.getSettings();
+    if (!mounted) return;
+    setState(() {
+      _showOnboarding =
+          !widget.skipOnboardingForTest && !settings.onboardingCompleted;
+      _ready = true;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -33,7 +65,20 @@ class RemahApp extends StatelessWidget {
           title: 'Vertigo',
           debugShowCheckedModeBanner: false,
           theme: buildRemahTheme(),
-          home: AppShell(db: db),
+          home: !_ready
+              ? const Scaffold(
+                  body: Center(
+                    child: CircularProgressIndicator(color: RemahColors.accent),
+                  ),
+                )
+              : _showOnboarding
+                  ? FirstLaunchScreen(
+                      db: widget.db,
+                      isInitialFlow: true,
+                      onCompleted: () =>
+                          setState(() => _showOnboarding = false),
+                    )
+                  : AppShell(db: widget.db),
         );
       },
     );

@@ -188,10 +188,10 @@ class _RemahDateWheelState extends State<RemahDateWheel>
       activeOffset + 2,
     ];
 
-    const double wheelHeight = 158;
-    const double centerX = 32;
-    const double centerY = 38;
-    const double radius = 100;
+    const double wheelHeight = 168;
+    const double centerX = 24;
+    const double centerY = 40;
+    const double radius = 114;
 
     return ClipRect(
       child: SizedBox(
@@ -279,18 +279,19 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                   children: visibleOffsets.map((offset) {
                     final delta = offset - _wheelPos; // 0 = focal selected
                     final dist = delta.abs();
-                    final angle = 0.62 + delta * 0.46;
+                    final angle = 0.62 + delta * 0.48;
 
                     final x = centerX + radius * math.cos(angle);
                     final y = centerY + radius * math.sin(angle);
 
-                    // Bigger center circle (52px), gradually shrinking outward (39px -> 29px)
+                    // Dramatic size taper: 56px center -> 38px first neighbor -> 26px outer
                     final d1 = dist.clamp(0.0, 1.0);
                     final d2 = (dist - 1.0).clamp(0.0, 1.0);
-                    final size = 52.0 - (13.0 * d1) - (10.0 * d2);
+                    final size = 56.0 - (18.0 * d1) - (12.0 * d2);
 
-                    // Progressive opacity falloff outward (1.0 -> 0.62 -> 0.26)
-                    final opacity = (1.0 - (0.37 * dist)).clamp(0.24, 1.0);
+                    // Keep first neighbors crisp (0.86), fade gently on outer (0.34)
+                    final opacity = (1.0 - (0.14 * d1) - (0.52 * d2))
+                        .clamp(0.28, 1.0);
 
                     final isSelected = dist < 0.35;
                     final isToday = offset == 0;
@@ -409,7 +410,7 @@ class _CircularDayChip extends StatelessWidget {
         ? RemahColors.text48
         : RemahColors.text;
 
-    final scaleFactor = size / 52.0;
+    final scaleFactor = size / 56.0;
 
     return AnimatedContainer(
       duration: RemahMotion.fast,

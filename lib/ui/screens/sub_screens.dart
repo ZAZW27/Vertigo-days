@@ -2,20 +2,94 @@ import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
+import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 
 /// Screen 19: First launch
 class FirstLaunchScreen extends StatefulWidget {
-  const FirstLaunchScreen({super.key, required this.db});
+  const FirstLaunchScreen({
+    super.key,
+    required this.db,
+    this.isInitialFlow = false,
+    this.onCompleted,
+  });
 
   final AppDatabase db;
+  final bool isInitialFlow;
+  final VoidCallback? onCompleted;
 
   @override
   State<FirstLaunchScreen> createState() => _FirstLaunchScreenState();
 }
 
 class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
+  final _kcalController = TextEditingController(text: '2000');
+  final _carbsController = TextEditingController(text: '250');
+  final _proteinController = TextEditingController(text: '100');
+  final _fatController = TextEditingController(text: '65');
+  final _weightController = TextEditingController();
   bool _saveLocally = true;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _kcalController.dispose();
+    _carbsController.dispose();
+    _proteinController.dispose();
+    _fatController.dispose();
+    _weightController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() => _saving = true);
+    final repo = VertigoRepository(widget.db);
+    await repo.completeFirstLaunch(
+      calorieGoal: int.tryParse(_kcalController.text.trim()) ?? 2000,
+      carbsGoalG: int.tryParse(_carbsController.text.trim()) ?? 250,
+      proteinGoalG: int.tryParse(_proteinController.text.trim()) ?? 100,
+      fatGoalG: int.tryParse(_fatController.text.trim()) ?? 65,
+      saveFoodsLocally: _saveLocally,
+      initialWeightKg:
+          double.tryParse(_weightController.text.trim().replaceAll(',', '.')),
+    );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (widget.onCompleted != null) {
+      widget.onCompleted!();
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Widget _numField(String label, TextEditingController c, String suffix) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: RemahColors.onSurface10,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: RemahTypography.caption),
+          TextField(
+            controller: c,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: RemahTypography.bodyStrong,
+            cursorColor: RemahColors.accent,
+            decoration: InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              suffixText: suffix,
+              suffixStyle: RemahTypography.caption,
+              contentPadding: const EdgeInsets.only(top: 2),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -23,38 +97,47 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const RemahPageHeader(title: 'Welcome to Vertigo'),
+            RemahPageHeader(
+              title: 'Welcome to Vertigo',
+              showBack: !widget.isInitialFlow,
+            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 children: [
-                  const RemahSurfaceCard(
+                  RemahSurfaceCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Your daily goals',
-                            style: RemahTypography.bodyStrong),
-                        SizedBox(height: 12),
-                        RemahInputTile(
-                            label: 'Calorie goal', value: '2,000 kcal'),
-                        SizedBox(height: 8),
+                        const Text(
+                          'Your daily goals',
+                          style: RemahTypography.bodyStrong,
+                        ),
+                        const SizedBox(height: 12),
+                        _numField('Calorie goal', _kcalController, 'kcal'),
+                        const SizedBox(height: 8),
                         Row(
                           children: [
                             Expanded(
-                                child: RemahInputTile(
-                                    label: 'Carbs', value: '250 g')),
-                            SizedBox(width: 8),
+                              child: _numField('Carbs', _carbsController, 'g'),
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
-                                child: RemahInputTile(
-                                    label: 'Protein', value: '100 g')),
-                            SizedBox(width: 8),
+                              child:
+                                  _numField('Protein', _proteinController, 'g'),
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
-                                child: RemahInputTile(
-                                    label: 'Fat', value: '65 g')),
+                              child: _numField('Fat', _fatController, 'g'),
+                            ),
                           ],
                         ),
-                        SizedBox(height: 8),
-                        RemahInputTile(label: 'Body weight (kg)', value: '—'),
+                        const SizedBox(height: 8),
+                        _numField(
+                          'Body weight (optional)',
+                          _weightController,
+                          'kg',
+                        ),
                       ],
                     ),
                   ),
@@ -94,8 +177,8 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
                   ),
                   const SizedBox(height: 20),
                   RemahPrimaryButton(
-                    label: 'Get started',
-                    onPressed: () => Navigator.of(context).pop(),
+                    label: _saving ? 'Saving...' : 'Get started',
+                    onPressed: _saving ? null : _submit,
                   ),
                 ],
               ),
