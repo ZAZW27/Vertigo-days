@@ -29,7 +29,8 @@ class DiaryScreen extends StatefulWidget {
   State<DiaryScreen> createState() => _DiaryScreenState();
 }
 
-class _DiaryScreenState extends State<DiaryScreen> {
+class _DiaryScreenState extends State<DiaryScreen>
+    with WidgetsBindingObserver {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
   final FoodLookupService _lookupService = FoodLookupService();
   final AiConfigStore _aiStore = AiConfigStore();
@@ -50,6 +51,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   List<DiaryEntryWithItems> _plannedEntries = [];
   List<PlannedExerciseItem> _plannedExercises = [];
   int _planRefreshToken = 0;
+  bool _pastPlanUnlocked = false;
   int _waterGlasses = 0;
 
   DateTime get _todayClean {
@@ -74,6 +76,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _inputController.addListener(_onInputChanged);
     _aiStore.load();
     _loadAll();
@@ -81,10 +84,18 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _inputController.removeListener(_onInputChanged);
     _inputController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && _pastPlanUnlocked) {
+      setState(() => _pastPlanUnlocked = false);
+    }
   }
 
   bool _handleHeaderScrollEnd(ScrollEndNotification notification) {
@@ -189,6 +200,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
     setState(() {
       _dateDirection = nextClean.isAfter(prevClean) ? 1 : -1;
       _selectedDate = nextClean;
+      _pastPlanUnlocked = false;
     });
     _loadAll();
   }
@@ -809,6 +821,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
         DayPlanCard(
           repo: _repo,
           date: _selectedDate,
+          locked: _isPastDate && !_pastPlanUnlocked,
+          showLockButton: _isPastDate,
+          onToggleLock: () =>
+              setState(() => _pastPlanUnlocked = !_pastPlanUnlocked),
           refreshToken: _planRefreshToken,
           onChanged: _loadAll,
         ),
