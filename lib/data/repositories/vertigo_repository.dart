@@ -255,6 +255,95 @@ class PendingFoodDraft {
   }
 }
 
+/// Staged new food resolved during a rename (online / AI) that must ONLY be
+/// inserted into SQLite when the user presses "Save changes".
+class StagedNewFoodSpec {
+  const StagedNewFoodSpec({
+    required this.name,
+    this.kcalPer100g,
+    this.carbsPer100g,
+    this.proteinPer100g,
+    this.fatPer100g,
+    this.fiberPer100g,
+    this.sugarPer100g,
+    this.sodiumMgPer100g,
+    this.vitaminsJson,
+    this.mineralsJson,
+    this.benefitNote,
+    required this.source,
+    this.sourceId,
+    this.isAiEstimate = false,
+    this.defaultPortionLabel,
+    this.defaultPortionGrams,
+  });
+
+  final String name;
+  final double? kcalPer100g;
+  final double? carbsPer100g;
+  final double? proteinPer100g;
+  final double? fatPer100g;
+  final double? fiberPer100g;
+  final double? sugarPer100g;
+  final double? sodiumMgPer100g;
+  final String? vitaminsJson;
+  final String? mineralsJson;
+  final String? benefitNote;
+  final String source;
+  final String? sourceId;
+  final bool isAiEstimate;
+  final String? defaultPortionLabel;
+  final double? defaultPortionGrams;
+}
+
+/// Atomic commit payload for one card inside the multi-food Diary edit sheet.
+class DiaryItemEditCommit {
+  const DiaryItemEditCommit({
+    required this.originalItem,
+    required this.name,
+    required this.grams,
+    this.portionLabel,
+    this.linkedFoodId,
+    this.stagedNewFood,
+    this.kcalPer100g,
+    this.carbsPer100g,
+    this.proteinPer100g,
+    this.fatPer100g,
+    this.fiberPer100g,
+    this.sugarPer100g,
+    this.sodiumMgPer100g,
+    this.vitaminsJson,
+    this.mineralsJson,
+    this.benefitNote,
+    this.source,
+    required this.isAiEstimate,
+    required this.itemStatus,
+    this.wasRenamed = false,
+    this.updateSavedFoodGlobally = false,
+  });
+
+  final EntryItem originalItem;
+  final String name;
+  final double grams;
+  final String? portionLabel;
+  final int? linkedFoodId;
+  final StagedNewFoodSpec? stagedNewFood;
+  final double? kcalPer100g;
+  final double? carbsPer100g;
+  final double? proteinPer100g;
+  final double? fatPer100g;
+  final double? fiberPer100g;
+  final double? sugarPer100g;
+  final double? sodiumMgPer100g;
+  final String? vitaminsJson;
+  final String? mineralsJson;
+  final String? benefitNote;
+  final String? source;
+  final bool isAiEstimate;
+  final String itemStatus; // 'ready' | 'pending' | 'planned'
+  final bool wasRenamed;
+  final bool updateSavedFoodGlobally;
+}
+
 class VertigoRepository {
   VertigoRepository(this.db);
 
@@ -732,6 +821,200 @@ class VertigoRepository {
       );
       await db.syncFoodFts(item.foodId!);
     }
+  }
+
+  /// Atomically saves all edited foods in a Diary entry inside a single SQLite
+  /// transaction. Any brand-new foods from rename lookups are created here on
+  /// Save (never earlier), so discarding leaves zero rows behind.
+  Future<void> saveEditedDiaryEntryBatch(
+    List<DiaryItemEditCommit> commits, {
+    Future<void> Function(int index, int? finalFoodId, String finalName)?
+        onPersistPricing,
+  }) async {
+    if (commits.isEmpty) return;
+
+    await db.transaction(() async {
+      final settings = await db.getSettings();
+      final affectedEntryIds = <int>{};
+      final ftsIdsToSync = <int>{};
+
+      for (var i = 0; i < commits.length; i++) {
+        final c = commits[i];
+        if (c.grams <= 0) continue;
+        affectedEntryIds.add(c.originalItem.entryId);
+
+        int? finalFoodId = c.linkedFoodId;
+
+        // 1. If renamed to an online / AI food not yet in SQLite, create a NEW
+        //    food row now (never overwriting the old saved food or past entries).
+        if (c.stagedNewFood != null) {
+          final spec = c.stagedNewFood!;
+          if (settings.saveFoodsLocally) {
+            final newId = await db.into(db.foods).insert(
+                  FoodsCompanion.insert(
+                    name: c.name,
+                    kcalPer100g: Value(c.kcalPer100g ?? spec.kcalPer100g),
+                    carbsPer100g: Value(c.carbsPer100g ?? spec.carbsPer100g),
+                    proteinPer100g:
+                        Value(c.proteinPer100g ?? spec.proteinPer100g),
+                    fatPer100g: Value(c.fatPer100g ?? spec.fatPer100g),
+                    fiberPer100g: Value(c.fiberPer100g ?? spec.fiberPer100g),
+                    sugarPer100g: Value(c.sugarPer100g ?? spec.sugarPer100g),
+                    sodiumMgPer100g:
+                        Value(c.sodiumMgPer100g ?? spec.sodiumMgPer100g),
+                    vitaminsJson: Value(c.vitaminsJson ?? spec.vitaminsJson),
+                    mineralsJson: Value(c.mineralsJson ?? spec.mineralsJson),
+                    benefitNote: Value(c.benefitNote ?? spec.benefitNote),
+                    source: Value(spec.source),
+                    sourceId: Value(spec.sourceId),
+                    isAiEstimate: Value(c.isAiEstimate),
+                    isSavedToLibrary: const Value(true),
+                    lastUsedAt: Value(DateTime.now()),
+                  ),
+                );
+            if (spec.defaultPortionLabel != null &&
+                spec.defaultPortionLabel!.trim().isNotEmpty &&
+                spec.defaultPortionGrams != null &&
+                spec.defaultPortionGrams! > 0) {
+              await db.into(db.foodPortions).insert(
+                    FoodPortionsCompanion.insert(
+                      foodId: newId,
+                      label: spec.defaultPortionLabel!.trim(),
+                      grams: spec.defaultPortionGrams!,
+                      isDefault: const Value(true),
+                    ),
+                  );
+            }
+            final defPrice = estimateDefaultPriceForFoodName(
+              foodId: newId,
+              name: c.name,
+              portionGrams: spec.defaultPortionGrams,
+            );
+            await db.customStatement(
+              '''
+              INSERT OR IGNORE INTO food_prices (food_id, price_min_rp, price_max_rp, per_grams)
+              VALUES (?, ?, ?, ?)
+              ''',
+              [
+                defPrice.foodId,
+                defPrice.priceMinRp,
+                defPrice.priceMaxRp,
+                defPrice.perGrams,
+              ],
+            );
+            finalFoodId = newId;
+            ftsIdsToSync.add(newId);
+          } else {
+            finalFoodId = null;
+          }
+        } else if (c.updateSavedFoodGlobally &&
+            !c.wasRenamed &&
+            finalFoodId != null) {
+          // Global library update is ONLY allowed when the item was NOT renamed!
+          await (db.update(db.foods)..where((t) => t.id.equals(finalFoodId!)))
+              .write(
+            FoodsCompanion(
+              kcalPer100g: Value(c.kcalPer100g),
+              carbsPer100g: Value(c.carbsPer100g),
+              proteinPer100g: Value(c.proteinPer100g),
+              fatPer100g: Value(c.fatPer100g),
+              fiberPer100g: Value(c.fiberPer100g),
+              sugarPer100g: Value(c.sugarPer100g),
+              benefitNote: Value(c.benefitNote),
+              updatedAt: Value(DateTime.now()),
+            ),
+          );
+          ftsIdsToSync.add(finalFoodId);
+        }
+
+        // 2. Persist any manual price / piece-pack edits inside the same transaction
+        if (onPersistPricing != null) {
+          await onPersistPricing(i, finalFoodId, c.name);
+        }
+
+        // 3. Update this Diary entry_items snapshot (unknowns stay null -> '-', never 0)
+        final isUnresolvedPending = c.itemStatus == 'pending';
+        final f = c.grams / 100.0;
+        await (db.update(db.entryItems)
+              ..where((t) => t.id.equals(c.originalItem.id)))
+            .write(
+          EntryItemsCompanion(
+            foodId: Value(finalFoodId),
+            name: Value(c.name),
+            grams: Value(c.grams),
+            portionLabel: Value(c.portionLabel),
+            kcal: Value(
+              !isUnresolvedPending && c.kcalPer100g != null
+                  ? c.kcalPer100g! * f
+                  : null,
+            ),
+            carbs: Value(
+              !isUnresolvedPending && c.carbsPer100g != null
+                  ? c.carbsPer100g! * f
+                  : null,
+            ),
+            protein: Value(
+              !isUnresolvedPending && c.proteinPer100g != null
+                  ? c.proteinPer100g! * f
+                  : null,
+            ),
+            fat: Value(
+              !isUnresolvedPending && c.fatPer100g != null
+                  ? c.fatPer100g! * f
+                  : null,
+            ),
+            fiber: Value(
+              !isUnresolvedPending && c.fiberPer100g != null
+                  ? c.fiberPer100g! * f
+                  : null,
+            ),
+            sugar: Value(
+              !isUnresolvedPending && c.sugarPer100g != null
+                  ? c.sugarPer100g! * f
+                  : null,
+            ),
+            sodiumMg: Value(
+              !isUnresolvedPending && c.sodiumMgPer100g != null
+                  ? c.sodiumMgPer100g! * f
+                  : null,
+            ),
+            vitaminsJson: Value(c.vitaminsJson),
+            mineralsJson: Value(c.mineralsJson),
+            source: Value(c.source),
+            isAiEstimate: Value(c.isAiEstimate),
+            itemStatus: Value(c.itemStatus),
+          ),
+        );
+      }
+
+      // 4. Sync parent entries status & isAiEstimate
+      for (final entryId in affectedEntryIds) {
+        final parent = await (db.select(db.entries)
+              ..where((t) => t.id.equals(entryId)))
+            .getSingleOrNull();
+        if (parent == null) continue;
+        final siblingItems = await (db.select(db.entryItems)
+              ..where((t) => t.entryId.equals(entryId)))
+            .get();
+        final anyAi = siblingItems.any((it) => it.isAiEstimate);
+        final anyPending = siblingItems.any((it) => it.itemStatus == 'pending');
+        final nextStatus = parent.status == 'planned'
+            ? 'planned'
+            : (anyPending ? 'pending' : 'ready');
+
+        await (db.update(db.entries)..where((t) => t.id.equals(entryId))).write(
+          EntriesCompanion(
+            status: Value(nextStatus),
+            isAiEstimate: Value(anyAi),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+      }
+
+      for (final fid in ftsIdsToSync) {
+        await db.syncFoodFts(fid);
+      }
+    });
   }
 
   Future<void> deleteEntry(int entryId) async {

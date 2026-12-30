@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -10,6 +11,7 @@ import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_input_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/core/services/meal_plan_engine.dart';
+import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
@@ -751,4 +753,640 @@ void main() {
       await tester.runAsync(db.close);
     });
   });
+
+  group('Stacked Multi-Food Diary Editor', () {
+    testWidgets(
+        'edits 2 items in one save, accepts comma decimals ("2,0"), toggles green<->gold, and recalculates pcs & resets price on rename without mutating old food',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      late List<EntryItem> entryItems;
+      late Food origNasi;
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        await repo.backfillAllFoodPrices();
+
+        final yogurt = (await repo.searchFoods('Greek yogurt')).first;
+        origNasi = (await repo.searchFoods('Nasi putih')).first;
+
+        await repo.createFoodEntry(
+          entryDate: '2026-12-30',
+          rawText: 'yogurt and rice',
+          items: [
+            PendingFoodDraft.fromFood(
+              yogurt,
+              grams: 400,
+              portionLabel: '2.7 pcs',
+            ),
+            PendingFoodDraft.fromFood(
+              origNasi,
+              grams: 150,
+              portionLabel: '1 piring',
+            ),
+          ],
+        );
+        entryItems = (await repo.getEntriesForDate('2026-12-30')).first.items;
+      });
+
+      bool? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () async {
+                  result = await showEditDiaryEntrySheet(
+                    ctx,
+                    repo: repo,
+                    items: entryItems,
+                  );
+                },
+                child: const Text('Open Editor'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Editor'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pumpAndSettle();
+
+      // Active card starts green (#4B5A47), and 2nd food ("Nasi putih") peeks behind in the stack
+      AnimatedContainer frontSurface() => tester.widget<AnimatedContainer>(
+            find.byKey(const ValueKey('active_edit_card_surface')),
+          );
+      expect(
+        (frontSurface().decoration as BoxDecoration).color,
+        RemahColors.surface,
+      );
+      expect(
+        find.byKey(ValueKey('stacked_bg_card_${entryItems[1].id}')),
+        findsOneWidget,
+      );
+
+      // Edit Quantity (pcs) with comma decimal "2,0" (2.0 * 150g = 300g) -> card turns GOLD
+      final qtyField = find.widgetWithText(TextField, 'Quantity (pcs)');
+      await tester.enterText(qtyField, '2,0');
+      await tester.pumpAndSettle();
+      expect(
+        (frontSurface().decoration as BoxDecoration).color,
+        RemahColors.accent,
+      );
+
+      // Revert grams back to original "400" -> card returns to GREEN
+      final gramsField = find.widgetWithText(TextField, 'Grams eaten (g)');
+      await tester.enterText(gramsField, '400');
+      await tester.pumpAndSettle();
+      expect(
+        (frontSurface().decoration as BoxDecoration).color,
+        RemahColors.surface,
+      );
+
+      // Set Quantity to "2,0" (300 g) again -> GOLD
+      await tester.enterText(qtyField, '2,0');
+      await tester.pumpAndSettle();
+      expect(
+        (frontSurface().decoration as BoxDecoration).color,
+        RemahColors.accent,
+      );
+
+      // Tap background stacked card ("Nasi putih") to bring it to the front
+      await tester.tap(
+        find.byKey(ValueKey('stacked_bg_card_${entryItems[1].id}')),
+      );
+      await tester.pumpAndSettle();
+
+      // Card 2 starts untouched -> GREEN
+      expect(
+        (frontSurface().decoration as BoxDecoration).color,
+        RemahColors.surface,
+      );
+
+      // Rename Card 2 ("Nasi putih", 150g, Rp 3000-5000) -> "Telur rebus" (1 butir = 50g, Rp 2000-3500)
+      final titleInput =
+          find.byKey(ValueKey('food_title_input_${entryItems[1].id}'));
+      await tester.tap(titleInput);
+      await tester.enterText(titleInput, 'Telur rebus');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+
+      // Grams stayed 150, Quantity recalculated to 3 (150g / 50g), and Min Rp reset to 2000 (not 3000)
+      final card2Grams = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Grams eaten (g)'),
+      );
+      final card2Qty = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Quantity (pcs)'),
+      );
+      final card2MinRp = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Min Rp'),
+      );
+      expect(card2Grams.controller!.text, '150');
+      expect(card2Qty.controller!.text, '3');
+      expect(card2MinRp.controller!.text, '2000');
+
+      // One "Save changes" saves BOTH edited cards together
+      await tester.tap(find.text('Save changes'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+      expect(result, isTrue);
+
+      // Verify SQLite updates & old saved food ("Nasi putih") isolation
+      final savedEntry = await tester.runAsync(
+        () async => (await repo.getEntriesForDate('2026-12-30')).first,
+      );
+      expect(savedEntry!.items[0].name, 'Greek yogurt');
+      expect(savedEntry.items[0].grams, 300);
+      expect(savedEntry.items[1].name, 'Telur rebus');
+      expect(savedEntry.items[1].grams, 150);
+      expect(savedEntry.items[1].portionLabel, '3 pcs');
+
+      final nasiInLibrary = await tester.runAsync(
+        () async => (await (db.select(db.foods)
+                  ..where((t) => t.id.equals(origNasi.id)))
+                .getSingle()),
+      );
+      expect(nasiInLibrary!.name, 'Nasi putih');
+
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets(
+        'outside tap and swipe-down ask before discarding, and discarding creates zero new food rows',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      late List<EntryItem> entryItems;
+      late int foodCountBefore;
+
+      final fakeLookup = _ControllableLookupService(
+        onAiLookup: (q) async => const RemoteFoodResult(
+          name: 'Soto Banjar Spesial',
+          source: 'gemini',
+          isAiEstimate: true,
+          kcalPer100g: 140,
+          carbsPer100g: 14,
+          proteinPer100g: 11,
+          fatPer100g: 4.5,
+          defaultPortionLabel: '1 mangkuk',
+          defaultPortionGrams: 250,
+        ),
+      );
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        await repo.backfillAllFoodPrices();
+        final tempe = (await repo.searchFoods('Tempe goreng')).first;
+        await repo.createFoodEntry(
+          entryDate: '2026-12-30',
+          rawText: 'tempe',
+          items: [PendingFoodDraft.fromFood(tempe, grams: 100)],
+        );
+        entryItems = (await repo.getEntriesForDate('2026-12-30')).first.items;
+        foodCountBefore = (await repo.getAllFoods()).length;
+      });
+
+      bool? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () async {
+                  result = await showEditDiaryEntrySheet(
+                    ctx,
+                    repo: repo,
+                    items: entryItems,
+                    lookupService: fakeLookup,
+                    loadAiConfig: () async => const AiConfig(
+                      apiKey: 'AIzaFakeTestKey',
+                      provider: AiProviderKind.gemini,
+                      selectedModel: 'gemini-3.5-flash-lite',
+                    ),
+                  );
+                },
+                child: const Text('Open Editor'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Editor'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+
+      // Rename to brand-new AI food "Soto Banjar Spesial"
+      final titleInput =
+          find.byKey(ValueKey('food_title_input_${entryItems[0].id}'));
+      await tester.tap(titleInput);
+      await tester.enterText(titleInput, 'Soto Banjar Spesial');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI estimate'), findsOneWidget);
+
+      // Before pressing Save, NO new row exists in `foods`!
+      final midCount =
+          await tester.runAsync(() async => (await repo.getAllFoods()).length);
+      expect(midCount, foodCountBefore);
+
+      // 1. Tap outside barrier -> must ask "Discard unsaved changes?"
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard unsaved changes?'), findsOneWidget);
+      await tester.tap(find.text('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard unsaved changes?'), findsNothing);
+      expect(find.text('Save changes'), findsOneWidget);
+
+      // 2. Swipe down on the drag handle -> must ALSO ask "Discard unsaved changes?"
+      await tester.drag(
+        find.byKey(const ValueKey('edit_sheet_drag_handle')),
+        const Offset(0, 120),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Discard unsaved changes?'), findsOneWidget);
+
+      // Confirm Discard
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(result, isFalse);
+
+      // Verify zero new food rows were left behind and original entry item is untouched
+      final afterCount =
+          await tester.runAsync(() async => (await repo.getAllFoods()).length);
+      expect(afterCount, foodCountBefore);
+      final unchangedEntry = await tester.runAsync(
+        () async => (await repo.getEntriesForDate('2026-12-30')).first,
+      );
+      expect(unchangedEntry!.items.first.name, 'Tempe goreng');
+      expect(unchangedEntry.items.first.kcal!.round(), 225);
+
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets(
+        'failed offline rename keeps old nutrition, warns user, blocks silent mismatched save, and recovers on Retry',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      late List<EntryItem> entryItems;
+      bool offline = true;
+
+      final fakeLookup = _ControllableLookupService(
+        onOffLookup: (q) async {
+          if (offline) {
+            throw const FoodLookupException(
+              LookupFailureKind.offline,
+              'You appear to be offline.',
+            );
+          }
+          return const [];
+        },
+        onAiLookup: (q) async => const RemoteFoodResult(
+          name: 'Ayam Taliwang',
+          source: 'gemini',
+          isAiEstimate: true,
+          kcalPer100g: 190,
+          carbsPer100g: 3.0,
+          proteinPer100g: 24.0,
+          fatPer100g: 10.0,
+          fiberPer100g: null, // unknown stays null -> '-'
+        ),
+      );
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        final tempe = (await repo.searchFoods('Tempe goreng')).first;
+        await repo.createFoodEntry(
+          entryDate: '2026-12-30',
+          rawText: 'tempe',
+          items: [PendingFoodDraft.fromFood(tempe, grams: 100)],
+        );
+        entryItems = (await repo.getEntriesForDate('2026-12-30')).first.items;
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () => showEditDiaryEntrySheet(
+                  ctx,
+                  repo: repo,
+                  items: entryItems,
+                  lookupService: fakeLookup,
+                  loadAiConfig: () async => const AiConfig(
+                    apiKey: 'AIzaFakeTestKey',
+                    provider: AiProviderKind.gemini,
+                    selectedModel: 'gemini-3.5-flash-lite',
+                  ),
+                ),
+                child: const Text('Open Editor'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Editor'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+
+      // Rename while offline -> keeps old nutrition (225 kcal), warns user, shows Retry
+      final titleInput =
+          find.byKey(ValueKey('food_title_input_${entryItems[0].id}'));
+      await tester.tap(titleInput);
+      await tester.enterText(titleInput, 'Ayam Taliwang');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('You appear to be offline.'), findsOneWidget);
+      expect(find.text('225 kcal'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Pressing "Save changes" blocks silent mismatched save & asks explicitly
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Nutrition not updated for "Ayam Taliwang"'),
+        findsOneWidget,
+      );
+
+      // Go back online and tap "Retry lookup" from the guard dialog
+      offline = false;
+      await tester.tap(find.text('Retry lookup'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('190 kcal'), findsOneWidget);
+      expect(find.text('AI estimate'), findsOneWidget);
+
+      // Save now succeeds cleanly and preserves null fiber (shown as '-', never 0)
+      await tester.tap(find.text('Save changes'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+
+      final updated = await tester.runAsync(
+        () async => (await repo.getEntriesForDate('2026-12-30')).first,
+      );
+      expect(updated!.items.first.name, 'Ayam Taliwang');
+      expect(updated.items.first.kcal!.round(), 190);
+      expect(updated.items.first.fiber, isNull);
+      expect(updated.totalFiber, isNull);
+
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets(
+        'ignores stale lookup results when renamed again, ignores post-close results, keeps unresolved pending uncounted, and fits 5+ "+1" stack on 320x640 with keyboard',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      late List<EntryItem> fiveItems;
+
+      final completers = <String, Completer<RemoteFoodResult>>{
+        'rawon': Completer<RemoteFoodResult>(),
+        'gado gado': Completer<RemoteFoodResult>(),
+        'late soto': Completer<RemoteFoodResult>(),
+      };
+
+      final fakeLookup = _ControllableLookupService(
+        onAiLookup: (q) => completers[q.toLowerCase()]!.future,
+      );
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        final foods = await repo.getAllFoods();
+        await repo.createFoodEntry(
+          entryDate: '2026-12-30',
+          rawText: '5 items with 1 pending',
+          items: [
+            PendingFoodDraft.fromFood(foods[0], grams: 100),
+            PendingFoodDraft.fromFood(foods[1], grams: 100),
+            PendingFoodDraft.fromFood(foods[2], grams: 100),
+            PendingFoodDraft.fromFood(foods[3], grams: 100),
+            const PendingFoodDraft(
+              name: 'Mystery Dish',
+              grams: 120,
+              itemStatus: 'pending',
+            ),
+          ],
+        );
+        fiveItems = (await repo.getEntriesForDate('2026-12-30')).first.items;
+      });
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            viewInsets: EdgeInsets.only(bottom: 210), // simulated open keyboard
+          ),
+          child: MaterialApp(
+            theme: buildRemahTheme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () => showEditDiaryEntrySheet(
+                    ctx,
+                    repo: repo,
+                    items: fiveItems,
+                    lookupService: fakeLookup,
+                    loadAiConfig: () async => const AiConfig(
+                      apiKey: 'AIzaFakeTestKey',
+                      provider: AiProviderKind.gemini,
+                      selectedModel: 'gemini-3.5-flash-lite',
+                    ),
+                  ),
+                  child: const Text('Open 5-Item Editor'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open 5-Item Editor'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 5 foods -> 1 front + 3 behind + "+1" badge, zero overflow on 320x640 + keyboard!
+      expect(
+        find.byKey(const ValueKey('stacked_plus_more_badge')),
+        findsOneWidget,
+      );
+      expect(find.text('+1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Start lookup #1 ("Rawon"), then immediately rename to "Gado Gado" (lookup #2)
+      final titleInput =
+          find.byKey(ValueKey('food_title_input_${fiveItems[0].id}'));
+      await tester.enterText(titleInput, 'Rawon');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+
+      await tester.enterText(titleInput, 'Gado Gado');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+
+      // Resolve #2 ("Gado Gado" = 152 kcal/100g) first
+      completers['gado gado']!.complete(
+        const RemoteFoodResult(
+          name: 'Gado Gado',
+          source: 'gemini',
+          isAiEstimate: true,
+          kcalPer100g: 152,
+          carbsPer100g: 17,
+          proteinPer100g: 8,
+          fatPer100g: 6,
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      expect(find.text('152 kcal'), findsOneWidget);
+
+      // Now stale lookup #1 ("Rawon" = 310 kcal/100g) arrives late -> MUST BE IGNORED!
+      completers['rawon']!.complete(
+        const RemoteFoodResult(
+          name: 'Rawon',
+          source: 'gemini',
+          isAiEstimate: true,
+          kcalPer100g: 310,
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      expect(find.text('152 kcal'), findsOneWidget);
+      expect(find.text('310 kcal'), findsNothing);
+
+      // Save all (note item #5 was pending and unresolved -> stays 'pending' and uncounted)
+      await tester.tap(find.text('Save changes'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+
+      final savedEntry = await tester.runAsync(
+        () async => (await repo.getEntriesForDate('2026-12-30')).first,
+      );
+      expect(savedEntry!.items[0].name, 'Gado Gado');
+      expect(savedEntry.items[4].itemStatus, 'pending');
+      expect(savedEntry.items[4].kcal, isNull);
+      expect(savedEntry.entry.status, 'pending');
+
+      // Reopen, start a slow lookup ("Late Soto"), discard/close while in-flight,
+      // then complete the future AFTER sheet closes -> zero crash or mutation!
+      await tester.tap(find.text('Open 5-Item Editor'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+
+      final reopenedTitle =
+          find.byKey(ValueKey('food_title_input_${fiveItems[0].id}'));
+      await tester.enterText(reopenedTitle, 'Late Soto');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Discard'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      completers['late soto']!.complete(
+        const RemoteFoodResult(
+          name: 'Late Soto',
+          source: 'gemini',
+          isAiEstimate: true,
+          kcalPer100g: 99,
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      final afterLate = await tester.runAsync(
+        () async => (await repo.getEntriesForDate('2026-12-30')).first,
+      );
+      expect(afterLate!.items[0].name, 'Gado Gado');
+
+      await tester.runAsync(db.close);
+    });
+  });
+}
+
+class _ControllableLookupService extends FoodLookupService {
+  _ControllableLookupService({
+    this.onOffLookup,
+    this.onAiLookup,
+  });
+
+  final Future<List<RemoteFoodResult>> Function(String query)? onOffLookup;
+  final Future<RemoteFoodResult> Function(String query)? onAiLookup;
+
+  @override
+  Future<List<RemoteFoodResult>> searchOpenFoodFactsCandidates(
+    String query,
+  ) async {
+    if (onOffLookup != null) return onOffLookup!(query);
+    return const [];
+  }
+
+  @override
+  Future<RemoteFoodResult> lookupWithAi({
+    required String query,
+    required AiConfig config,
+    void Function(String message)? onStatus,
+    bool Function()? isCancelled,
+    int maxHighDemandRetries = 6,
+  }) async {
+    if (onAiLookup != null) return onAiLookup!(query);
+    throw const FoodLookupException(LookupFailureKind.notFound, 'Not mocked');
+  }
 }

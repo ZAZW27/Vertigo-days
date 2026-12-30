@@ -680,11 +680,16 @@ class _DiaryScreenState extends State<DiaryScreen> {
     }
   }
 
-  Future<void> _editEntryItem(EntryItem item) async {
-    final saved = await showEditDiaryItemSheet(
+  Future<void> _editDiaryEntryItems(
+    List<EntryItem> items, {
+    int initialIndex = 0,
+  }) async {
+    final saved = await showEditDiaryEntrySheet(
       context,
       repo: _repo,
-      item: item,
+      items: items,
+      initialIndex: initialIndex,
+      lookupService: _lookupService,
     );
     if (saved == true) {
       await _loadAll();
@@ -1227,7 +1232,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          ...data.items.map((item) {
+          ...List.generate(data.items.length, (itemIdx) {
+            final item = data.items[itemIdx];
             final isPending = item.itemStatus == 'pending';
             final isStarred =
                 item.foodId != null && favIds.contains(item.foodId);
@@ -1239,16 +1245,33 @@ class _DiaryScreenState extends State<DiaryScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(item.name, style: RemahTypography.bodyStrong),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _editDiaryEntryItems(
+                            data.items,
+                            initialIndex: itemIdx,
+                          ),
+                          child: Text(
+                            item.name,
+                            style: RemahTypography.bodyStrong,
+                          ),
+                        ),
                       ),
-                      Text(
-                        item.grams != null
-                            ? (item.portionLabel != null &&
-                                    item.portionLabel!.trim().isNotEmpty
-                                ? '${item.portionLabel!.trim()} · ${item.grams!.round()} g'
-                                : '${item.grams!.round()} g')
-                            : '-',
-                        style: RemahTypography.label,
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _editDiaryEntryItems(
+                          data.items,
+                          initialIndex: itemIdx,
+                        ),
+                        child: Text(
+                          item.grams != null
+                              ? (item.portionLabel != null &&
+                                      item.portionLabel!.trim().isNotEmpty
+                                  ? '${item.portionLabel!.trim()} · ${item.grams!.round()} g'
+                                  : '${item.grams!.round()} g')
+                              : '-',
+                          style: RemahTypography.label,
+                        ),
                       ),
                       if (item.foodId != null) ...[
                         const SizedBox(width: 6),
@@ -1344,10 +1367,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
             children: [
               Text(timeStr, style: RemahTypography.caption),
               const Spacer(),
-              if (data.items.isNotEmpty &&
-                  data.items.first.itemStatus == 'ready')
+              if (data.items.isNotEmpty)
                 GestureDetector(
-                  onTap: () => _editEntryItem(data.items.first),
+                  onTap: () => _editDiaryEntryItems(data.items),
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     child: Text('Edit', style: RemahTypography.caption),
@@ -1770,7 +1792,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
                   ),
                   if (entry != null && entry.items.isNotEmpty) ...[
                     const SizedBox(height: 6),
-                    ...entry.items.map((item) {
+                    ...List.generate(entry.items.length, (pIdx) {
+                      final item = entry.items[pIdx];
                       final isDone = item.itemStatus == 'ready';
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 5),
@@ -1801,7 +1824,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
                             ),
                             Expanded(
                               child: GestureDetector(
-                                onTap: () => _editEntryItem(item),
+                                onTap: () => _editDiaryEntryItems(
+                                  entry.items,
+                                  initialIndex: pIdx,
+                                ),
                                 child: Text(
                                   item.name,
                                   style: RemahTypography.body.copyWith(
@@ -1817,7 +1843,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
                               ),
                             ),
                             GestureDetector(
-                              onTap: () => _editEntryItem(item),
+                              onTap: () => _editDiaryEntryItems(
+                                entry.items,
+                                initialIndex: pIdx,
+                              ),
                               child: Text(
                                 '${item.portionLabel != null ? "${item.portionLabel} · " : ""}${item.grams?.round() ?? 100}g · ${item.kcal?.round() ?? 0} kcal',
                                 style: RemahTypography.caption.copyWith(

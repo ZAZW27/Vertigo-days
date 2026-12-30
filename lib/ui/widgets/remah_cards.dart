@@ -118,25 +118,38 @@ class RemahNutrientChip extends StatelessWidget {
     super.key,
     required this.label,
     this.highlighted = false,
+    this.onGoldSurface = false,
   });
 
   final String label;
   final bool highlighted;
+  final bool onGoldSurface;
 
   @override
   Widget build(BuildContext context) {
+    final bg = onGoldSurface
+        ? (highlighted
+            ? RemahColors.text
+            : RemahColors.text.withValues(alpha: 0.13))
+        : (highlighted ? RemahColors.accent : RemahColors.onSurface10);
+    final fg = onGoldSurface
+        ? (highlighted ? RemahColors.onSurface : RemahColors.text)
+        : (highlighted ? RemahColors.text : RemahColors.onSurface);
+
     return AnimatedContainer(
       duration: RemahMotion.fast,
       curve: RemahMotion.easeOut,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: highlighted ? RemahColors.accent : RemahColors.onSurface10,
+        color: bg,
         borderRadius: BorderRadius.circular(RemahSpacing.chipRadius),
       ),
       child: Text(
         label,
         style: RemahTypography.caption.copyWith(
-          color: highlighted ? RemahColors.text : RemahColors.onSurface,
+          color: fg,
+          fontWeight:
+              onGoldSurface && highlighted ? FontWeight.w700 : FontWeight.w500,
         ),
       ),
     );
