@@ -1458,23 +1458,6 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
   }
 }
 
-/// Backwards-compatible single-item wrapper around [showEditDiaryEntrySheet].
-Future<bool?> showEditDiaryItemSheet(
-  BuildContext context, {
-  required VertigoRepository repo,
-  required EntryItem item,
-  FoodLookupService? lookupService,
-  Future<AiConfig> Function()? loadAiConfig,
-}) {
-  return showEditDiaryEntrySheet(
-    context,
-    repo: repo,
-    items: [item],
-    lookupService: lookupService,
-    loadAiConfig: loadAiConfig,
-  );
-}
-
 /// Stacked multi-food Diary Entry Editor:
 /// - Edits EVERY food item in a Diary entry as a physical stack of cards.
 /// - 1 food: single card, no stack. 2-4 foods: inactive cards peek behind with

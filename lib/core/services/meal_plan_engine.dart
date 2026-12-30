@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -34,7 +33,7 @@ extension MealSlotInfo on MealSlot {
       };
 }
 
-enum _CulinaryRole {
+enum CulinaryRole {
   completeDish,
   staple,
   protein,
@@ -60,7 +59,7 @@ class NonLocalCatalogMeal {
 
   final String name;
   final List<MealSlot> slots;
-  final _CulinaryRole role;
+  final CulinaryRole role;
   final double defaultGrams;
   final String portionLabel;
   final double kcalPer100g;
@@ -133,7 +132,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Bubur Ayam Komplit',
       slots: [MealSlot.morning],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 300,
       portionLabel: '1 mangkuk',
       kcalPer100g: 124,
@@ -146,7 +145,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Nasi Uduk + Telur Balado',
       slots: [MealSlot.morning],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 260,
       portionLabel: '1 porsi',
       kcalPer100g: 168,
@@ -159,7 +158,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Roti Gandum + Telur Orak-Arik',
       slots: [MealSlot.morning],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 180,
       portionLabel: '1 porsi',
       kcalPer100g: 195,
@@ -172,7 +171,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Oatmeal Pisang Susu',
       slots: [MealSlot.morning],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 280,
       portionLabel: '1 mangkuk',
       kcalPer100g: 132,
@@ -186,7 +185,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Nasi Putih + Ayam Bakar Lalapan',
       slots: [MealSlot.noon, MealSlot.night],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 340,
       portionLabel: '1 porsi',
       kcalPer100g: 165,
@@ -199,7 +198,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Nasi + Sayur Sop Ayam + Tempe',
       slots: [MealSlot.noon, MealSlot.night],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 380,
       portionLabel: '1 porsi',
       kcalPer100g: 135,
@@ -212,7 +211,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Gado-Gado Lontong Telur',
       slots: [MealSlot.noon],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 320,
       portionLabel: '1 porsi',
       kcalPer100g: 152,
@@ -225,7 +224,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Nasi Pecel Ayam + Tahu Tempe',
       slots: [MealSlot.noon],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 350,
       portionLabel: '1 porsi',
       kcalPer100g: 178,
@@ -239,7 +238,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Ikan Kembung Bakar + Nasi + Sayur Bening',
       slots: [MealSlot.night, MealSlot.noon],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 340,
       portionLabel: '1 porsi',
       kcalPer100g: 142,
@@ -252,7 +251,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Capcay Ayam Kuah + Nasi',
       slots: [MealSlot.night, MealSlot.noon],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 350,
       portionLabel: '1 porsi',
       kcalPer100g: 128,
@@ -265,7 +264,7 @@ abstract final class MealPlanEngine {
     NonLocalCatalogMeal(
       name: 'Pepes Tahu Jamur + Telur Rebus + Nasi',
       slots: [MealSlot.night],
-      role: _CulinaryRole.completeDish,
+      role: CulinaryRole.completeDish,
       defaultGrams: 300,
       portionLabel: '1 porsi',
       kcalPer100g: 138,
@@ -283,7 +282,7 @@ abstract final class MealPlanEngine {
         _ => 1.0,
       };
 
-  static _CulinaryRole _classifyRole(String rawName) {
+  static CulinaryRole _classifyRole(String rawName) {
     final n = rawName.toLowerCase();
     if (n.contains('oreo') ||
         n.contains('biskuit') ||
@@ -294,7 +293,7 @@ abstract final class MealPlanEngine {
         n.contains('permen') ||
         n.contains('madu') ||
         n.contains('honey')) {
-      return _CulinaryRole.snack;
+      return CulinaryRole.snack;
     }
     if (n.contains('kopi') ||
         n.contains('coffee') ||
@@ -304,7 +303,7 @@ abstract final class MealPlanEngine {
         n.contains('milk') ||
         n.contains('yogurt') ||
         n.contains('yoghurt')) {
-      return _CulinaryRole.drinkOrDairy;
+      return CulinaryRole.drinkOrDairy;
     }
     if (n.contains('nasi goreng') ||
         n.contains('mie goreng') ||
@@ -314,7 +313,7 @@ abstract final class MealPlanEngine {
         n.contains('gado') ||
         n.contains('rawon') ||
         n.contains('sate')) {
-      return _CulinaryRole.completeDish;
+      return CulinaryRole.completeDish;
     }
     if (n.contains('nasi') ||
         n.contains('rice') ||
@@ -326,7 +325,7 @@ abstract final class MealPlanEngine {
         n.contains('potato') ||
         n.contains('mie') ||
         n.contains('pasta')) {
-      return _CulinaryRole.staple;
+      return CulinaryRole.staple;
     }
     if (n.contains('ayam') ||
         n.contains('chicken') ||
@@ -345,15 +344,15 @@ abstract final class MealPlanEngine {
         n.contains('sausage') ||
         n.contains('keju') ||
         n.contains('cheese')) {
-      return _CulinaryRole.protein;
+      return CulinaryRole.protein;
     }
-    return _CulinaryRole.veggieOrFruit;
+    return CulinaryRole.veggieOrFruit;
   }
 
   static bool matchesSlot(Food food, MealSlot slot) {
     final lower = food.name.toLowerCase();
     final role = _classifyRole(lower);
-    if (role == _CulinaryRole.snack) return false; // keep snacks in Others, not main meals!
+    if (role == CulinaryRole.snack) return false; // keep snacks in Others, not main meals!
 
     return switch (slot) {
       MealSlot.morning => lower.contains('oat') ||
@@ -372,12 +371,12 @@ abstract final class MealPlanEngine {
           lower.contains('buah') ||
           lower.contains('bubur') ||
           lower.contains('keju'),
-      MealSlot.noon => role == _CulinaryRole.completeDish ||
-          role == _CulinaryRole.staple ||
-          role == _CulinaryRole.protein ||
+      MealSlot.noon => role == CulinaryRole.completeDish ||
+          role == CulinaryRole.staple ||
+          role == CulinaryRole.protein ||
           lower.contains('sayur'),
-      MealSlot.night => (role == _CulinaryRole.protein ||
-              role == _CulinaryRole.veggieOrFruit ||
+      MealSlot.night => (role == CulinaryRole.protein ||
+              role == CulinaryRole.veggieOrFruit ||
               lower.contains('soto') ||
               lower.contains('sup') ||
               lower.contains('ikan') ||
@@ -420,12 +419,12 @@ abstract final class MealPlanEngine {
     }
 
     final (double minG, double maxG) = switch (role) {
-      _CulinaryRole.snack => (20.0, 35.0),
-      _CulinaryRole.drinkOrDairy => (150.0, 250.0),
-      _CulinaryRole.protein => (60.0, 180.0),
-      _CulinaryRole.staple => (70.0, 220.0),
-      _CulinaryRole.completeDish => (200.0, 350.0),
-      _CulinaryRole.veggieOrFruit => (80.0, 200.0),
+      CulinaryRole.snack => (20.0, 35.0),
+      CulinaryRole.drinkOrDairy => (150.0, 250.0),
+      CulinaryRole.protein => (60.0, 180.0),
+      CulinaryRole.staple => (70.0, 220.0),
+      CulinaryRole.completeDish => (200.0, 350.0),
+      CulinaryRole.veggieOrFruit => (80.0, 200.0),
     };
 
     final kcal100 = food.kcalPer100g;
@@ -529,7 +528,7 @@ abstract final class MealPlanEngine {
     for (final f in allFoods) {
       final hasStock = (pantryByFoodId[f.id]?.piecesLeft ?? 0) > 0;
       if (matchesSlot(f, slot) ||
-          (hasStock && _classifyRole(f.name) != _CulinaryRole.snack)) {
+          (hasStock && _classifyRole(f.name) != CulinaryRole.snack)) {
         rec.add(f);
       } else {
         others.add(f);
@@ -634,7 +633,7 @@ abstract final class MealPlanEngine {
       ...split.recommended.where((f) => (f.kcalPer100g ?? 0) > 10),
       ...split.others.where((f) =>
           (f.kcalPer100g ?? 0) > 10 &&
-          _classifyRole(f.name) != _CulinaryRole.snack),
+          _classifyRole(f.name) != CulinaryRole.snack),
     ];
     if (pool.isEmpty) return [];
 
@@ -655,14 +654,14 @@ abstract final class MealPlanEngine {
 
     // Option A: Structured Staple + Protein (+ Drink in Morning)
     final staples =
-        pool.where((f) => _classifyRole(f.name) == _CulinaryRole.staple).toList();
+        pool.where((f) => _classifyRole(f.name) == CulinaryRole.staple).toList();
     final proteins =
-        pool.where((f) => _classifyRole(f.name) == _CulinaryRole.protein).toList();
+        pool.where((f) => _classifyRole(f.name) == CulinaryRole.protein).toList();
     final completeDishes = pool
-        .where((f) => _classifyRole(f.name) == _CulinaryRole.completeDish)
+        .where((f) => _classifyRole(f.name) == CulinaryRole.completeDish)
         .toList();
     final drinks = pool
-        .where((f) => _classifyRole(f.name) == _CulinaryRole.drinkOrDairy)
+        .where((f) => _classifyRole(f.name) == CulinaryRole.drinkOrDairy)
         .toList();
 
     final drafts = <PendingFoodDraft>[];

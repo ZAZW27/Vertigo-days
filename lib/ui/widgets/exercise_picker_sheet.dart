@@ -464,7 +464,7 @@ class _ExercisePickerSheetState extends State<_ExercisePickerSheet> {
                 child: ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   itemCount: _visibleRows.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
                     final row = _visibleRows[index];
                     return _ExercisePresetCard(

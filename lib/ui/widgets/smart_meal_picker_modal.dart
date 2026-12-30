@@ -1833,7 +1833,7 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: activeEntry.items.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 6),
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
                       itemBuilder: (context, idx) {
                         final it = activeEntry.items[idx];
                         return Container(

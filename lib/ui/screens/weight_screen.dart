@@ -96,14 +96,6 @@ class _WeightScreenState extends State<WeightScreen> {
     _load();
   }
 
-  String _kemenkesBand(double bmi) {
-    if (bmi < 17.0) return 'Sangat kurus';
-    if (bmi < 18.5) return 'Kurus';
-    if (bmi <= 25.0) return 'Normal';
-    if (bmi <= 27.0) return 'Gemuk';
-    return 'Obesitas';
-  }
-
   @override
   Widget build(BuildContext context) {
     final latest = _allWeights.firstOrNull;
