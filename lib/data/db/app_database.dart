@@ -316,7 +316,7 @@ class AppDatabase extends _$AppDatabase {
       'DELETE FROM foods_fts WHERE food_id = ?',
       [foodId],
     );
-    if (food == null) return;
+    if (food == null || !food.isSavedToLibrary) return;
     final aliasRows = await (select(foodAliases)
           ..where((t) => t.foodId.equals(foodId)))
         .get();
@@ -342,7 +342,7 @@ class AppDatabase extends _$AppDatabase {
       '''
       SELECT f.* FROM foods_fts fts
       INNER JOIN foods f ON f.id = fts.food_id
-      WHERE foods_fts MATCH ?
+      WHERE foods_fts MATCH ? AND f.is_saved_to_library = 1
       ORDER BY bm25(foods_fts), f.last_used_at DESC
       LIMIT ?
       ''',

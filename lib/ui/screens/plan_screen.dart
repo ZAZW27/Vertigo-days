@@ -809,25 +809,35 @@ class _AddPantryPackDialogState extends State<_AddPantryPackDialog> {
     }
   }
 
+  bool _savingPack = false;
+
   Future<void> _save() async {
+    if (_savingPack) return;
     final name = _nameC.text.trim();
     if (name.isEmpty) return;
-    final pcs = double.tryParse(_piecesC.text.trim()) ?? 10;
-    final gPerPc = double.tryParse(_gramsPerPcC.text.trim()) ?? 35;
+    final pcs =
+        double.tryParse(_piecesC.text.trim().replaceAll(',', '.')) ?? 10;
+    final gPerPc =
+        double.tryParse(_gramsPerPcC.text.trim().replaceAll(',', '.')) ?? 35;
     final price =
         int.tryParse(_priceC.text.trim().replaceAll(RegExp(r'[^0-9]'), ''));
     if (pcs <= 0 || gPerPc <= 0) return;
 
-    await widget.repo.upsertPantryStock(
-      foodId: _selectedFood?.id,
-      foodName: name,
-      piecesLeft: pcs,
-      piecesTotal: pcs,
-      gramsPerPiece: gPerPc,
-      packPriceRp: (price != null && price > 0) ? price : null,
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
+    setState(() => _savingPack = true);
+    try {
+      await widget.repo.upsertPantryStock(
+        foodId: _selectedFood?.id,
+        foodName: name,
+        piecesLeft: pcs,
+        piecesTotal: pcs,
+        gramsPerPiece: gPerPc,
+        packPriceRp: (price != null && price > 0) ? price : null,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } finally {
+      if (mounted) setState(() => _savingPack = false);
+    }
   }
 
   @override

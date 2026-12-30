@@ -27,6 +27,9 @@ class _AppShellState extends State<AppShell> {
     if (tab == _activeTab) return;
     setState(() {
       _tabDirection = tab.index > _activeTab.index ? 1 : -1;
+      if (tab == RemahTab.diary) {
+        _diaryInitialDate = null;
+      }
       _activeTab = tab;
     });
   }
@@ -67,7 +70,7 @@ class _AppShellState extends State<AppShell> {
             child: RemahFadeSlideSwitcher(
               direction: _tabDirection,
               child: KeyedSubtree(
-                key: ValueKey('$_activeTab-$lang'),
+                key: ValueKey(_activeTab),
                 child: _buildActiveScreen(),
               ),
             ),

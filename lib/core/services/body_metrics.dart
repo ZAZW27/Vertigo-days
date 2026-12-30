@@ -82,7 +82,11 @@ abstract final class BodyMetrics {
     required double? bmi,
     required int? ageYears,
   }) {
-    if (bmi == null || bmi <= 0 || ageYears == null || ageYears <= 0) {
+    if (bmi == null ||
+        !bmi.isFinite ||
+        bmi <= 0 ||
+        ageYears == null ||
+        ageYears <= 0) {
       return null;
     }
     final bf = (1.20 * bmi) + (0.23 * ageYears) - 16.2;
@@ -116,16 +120,20 @@ abstract final class BodyMetrics {
   ///   Stage 5: >=30%
   /// Returns 1-based stage numbers overlapping [low, high].
   static List<int> stagesForRange(double low, double high) {
+    if (!low.isFinite || !high.isFinite) return [3];
     const bounds = <(int, double, double)>[
-      (1, 0, 13.99),
-      (2, 14, 17.99),
-      (3, 18, 24.99),
-      (4, 25, 29.99),
-      (5, 30, 100),
+      (1, 0, 14.0),
+      (2, 14.0, 18.0),
+      (3, 18.0, 25.0),
+      (4, 25.0, 30.0),
+      (5, 30.0, 100.0),
     ];
     final covered = <int>[];
     for (final (stage, minB, maxB) in bounds) {
-      if (high >= minB && low <= maxB) {
+      final overlaps = stage == 5
+          ? (high >= minB && low <= maxB)
+          : (high >= minB && low < maxB);
+      if (overlaps) {
         covered.add(stage);
       }
     }

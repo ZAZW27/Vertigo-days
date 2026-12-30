@@ -232,9 +232,10 @@ class _SummaryScreenState extends State<SummaryScreen> {
 
 /// Screen 22: Water tracker (persisted to SQLite water_logs)
 class WaterScreen extends StatefulWidget {
-  const WaterScreen({super.key, required this.db});
+  const WaterScreen({super.key, required this.db, this.entryDate});
 
   final AppDatabase db;
+  final String? entryDate;
 
   @override
   State<WaterScreen> createState() => _WaterScreenState();
@@ -244,8 +245,10 @@ class _WaterScreenState extends State<WaterScreen> {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
   int _glasses = 0;
   int _goal = 8;
+  bool _busy = false;
 
-  String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
+  String get _targetDateKey =>
+      widget.entryDate ?? DateFormat('yyyy-MM-dd').format(DateTime.now());
 
   @override
   void initState() {
@@ -255,7 +258,7 @@ class _WaterScreenState extends State<WaterScreen> {
 
   Future<void> _load() async {
     final settings = await widget.db.getSettings();
-    final glasses = await _repo.getWaterGlassesForDate(_todayKey);
+    final glasses = await _repo.getWaterGlassesForDate(_targetDateKey);
     if (!mounted) return;
     setState(() {
       _goal = settings.waterGoalGlasses;
@@ -307,11 +310,19 @@ class _WaterScreenState extends State<WaterScreen> {
                               Expanded(
                                 child: RemahSecondaryButton(
                                   label: 'Undo',
-                                  onPressed: _glasses > 0
+                                  onPressed: (_glasses > 0 && !_busy)
                                       ? () async {
-                                          await _repo
-                                              .undoLastWaterGlass(_todayKey);
-                                          _load();
+                                          if (_busy) return;
+                                          setState(() => _busy = true);
+                                          try {
+                                            await _repo.undoLastWaterGlass(
+                                                _targetDateKey);
+                                            await _load();
+                                          } finally {
+                                            if (mounted) {
+                                              setState(() => _busy = false);
+                                            }
+                                          }
                                         }
                                       : null,
                                 ),
@@ -320,10 +331,21 @@ class _WaterScreenState extends State<WaterScreen> {
                               Expanded(
                                 child: RemahPrimaryButton(
                                   label: '+1 glass',
-                                  onPressed: () async {
-                                    await _repo.addWaterGlass(_todayKey);
-                                    _load();
-                                  },
+                                  onPressed: _busy
+                                      ? null
+                                      : () async {
+                                          if (_busy) return;
+                                          setState(() => _busy = true);
+                                          try {
+                                            await _repo
+                                                .addWaterGlass(_targetDateKey);
+                                            await _load();
+                                          } finally {
+                                            if (mounted) {
+                                              setState(() => _busy = false);
+                                            }
+                                          }
+                                        },
                                 ),
                               ),
                             ],
@@ -437,6 +459,8 @@ class _GoalCalculatorScreenState extends State<GoalCalculatorScreen> {
     );
   }
 
+  bool _savingGoals = false;
+
   @override
   Widget build(BuildContext context) {
     final calc = _calculated;
@@ -520,22 +544,30 @@ class _GoalCalculatorScreenState extends State<GoalCalculatorScreen> {
                   ),
                   const SizedBox(height: 16),
                   RemahPrimaryButton(
-                    label: 'Apply to daily goals',
-                    onPressed: () async {
-                      await _repo.updateSettings(
-                        UserSettingsCompanion(
-                          calorieGoal: Value(calc.kcal),
-                          carbsGoalG: Value(calc.carbs),
-                          proteinGoalG: Value(calc.protein),
-                          fatGoalG: Value(calc.fat),
-                        ),
-                      );
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Daily goals updated!')),
-                      );
-                      Navigator.of(context).pop();
-                    },
+                    label: _savingGoals ? 'Saving...' : 'Apply to daily goals',
+                    onPressed: _savingGoals
+                        ? null
+                        : () async {
+                            setState(() => _savingGoals = true);
+                            try {
+                              await _repo.updateSettings(
+                                UserSettingsCompanion(
+                                  calorieGoal: Value(calc.kcal),
+                                  carbsGoalG: Value(calc.carbs),
+                                  proteinGoalG: Value(calc.protein),
+                                  fatGoalG: Value(calc.fat),
+                                ),
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text('Daily goals updated!')),
+                              );
+                              Navigator.of(context).pop();
+                            } finally {
+                              if (mounted) setState(() => _savingGoals = false);
+                            }
+                          },
                   ),
                 ],
               ),
@@ -751,7 +783,11 @@ class _PhotoLoggingScreenState extends State<PhotoLoggingScreen> {
   }
 
   Future<void> _pickAndAnalyze(ImageSource source) async {
-    if (_analyzing) return;
+    if (_analyzing || _saving) return;
+    setState(() {
+      _analyzing = true;
+      _error = null;
+    });
     try {
       final picked = await _picker.pickImage(
         source: source,
@@ -759,18 +795,25 @@ class _PhotoLoggingScreenState extends State<PhotoLoggingScreen> {
         maxHeight: 1024,
         imageQuality: 75,
       );
-      if (picked == null) return;
+      if (picked == null) {
+        if (mounted) setState(() => _analyzing = false);
+        return;
+      }
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
       setState(() {
         _imageBytes = bytes;
         _error = null;
         _clearDetected();
+        _analyzing = false;
       });
       await _analyzeCurrentPhoto();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Could not read photo: $e');
+      setState(() {
+        _analyzing = false;
+        _error = 'Could not read photo: $e';
+      });
     }
   }
 

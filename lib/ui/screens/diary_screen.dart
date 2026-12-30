@@ -51,7 +51,9 @@ class _DiaryScreenState extends State<DiaryScreen>
   List<DiaryEntryWithItems> _plannedEntries = [];
   List<PlannedExerciseItem> _plannedExercises = [];
   int _planRefreshToken = 0;
+  int _loadGeneration = 0;
   bool _pastPlanUnlocked = false;
+  bool _busyAction = false;
   int _waterGlasses = 0;
 
   DateTime get _todayClean {
@@ -95,6 +97,9 @@ class _DiaryScreenState extends State<DiaryScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused && _pastPlanUnlocked) {
       setState(() => _pastPlanUnlocked = false);
+    } else if (state == AppLifecycleState.resumed) {
+      // Refresh if the calendar crossed midnight while the app was backgrounded.
+      _loadAll();
     }
   }
 
@@ -148,19 +153,21 @@ class _DiaryScreenState extends State<DiaryScreen>
   }
 
   Future<void> _loadAll() async {
+    final targetDateKey = _dateKey;
+    final gen = ++_loadGeneration;
     final settings = await widget.db.getSettings();
-    final dayTarget = await _repo.getDayTarget(_dateKey);
-    final entries = await _repo.getEntriesForDate(_dateKey);
-    final planned = await _repo.getPlannedEntriesForDate(_dateKey);
-    final plannedEx = await _repo.getPlannedExercisesForDate(_dateKey);
-    final water = await _repo.getWaterGlassesForDate(_dateKey);
+    final dayTarget = await _repo.getDayTarget(targetDateKey);
+    final entries = await _repo.getEntriesForDate(targetDateKey);
+    final planned = await _repo.getPlannedEntriesForDate(targetDateKey);
+    final plannedEx = await _repo.getPlannedExercisesForDate(targetDateKey);
+    final water = await _repo.getWaterGlassesForDate(targetDateKey);
     final recent = await _repo.getRecentFoods(limit: 8);
     final favs = await _repo.getFavorites();
     final summaries =
         await _repo.getDailySummaryLabels(calorieGoal: settings.calorieGoal);
     final overGoal =
         await _repo.getOverGoalDates(calorieGoal: settings.calorieGoal);
-    if (!mounted) return;
+    if (!mounted || gen != _loadGeneration || targetDateKey != _dateKey) return;
     setState(() {
       _settings = settings;
       _dayTarget = dayTarget;
@@ -176,7 +183,7 @@ class _DiaryScreenState extends State<DiaryScreen>
     });
 
     final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    if (_dateKey == todayKey) {
+    if (targetDateKey == todayKey) {
       final t = _totals;
       HomeWidgetSync.update(
         remainingKcal: t.remainingKcal(settings.calorieGoal).round(),
@@ -231,30 +238,37 @@ class _DiaryScreenState extends State<DiaryScreen>
   }
 
   Future<void> _quickLogFood(Food food, {double? presetGrams}) async {
-    final portions = await _repo.getPortions(food.id);
-    if (!mounted) return;
-    final selection = await showAmountSheet(
-      context,
-      food: food,
-      portions: portions,
-      initialGrams: presetGrams,
-    );
-    if (selection == null) return;
-    final draft = PendingFoodDraft.fromFood(
-      food,
-      grams: selection.grams,
-      portionLabel: selection.portionLabel,
-    );
-    await _repo.createFoodEntry(
-      entryDate: _dateKey,
-      rawText: selection.portionLabel != null
-          ? '${selection.portionLabel} ${food.name}'
-          : '${selection.grams.round()}g ${food.name}',
-      items: [draft],
-    );
-    _inputController.clear();
-    setState(() => _suggestions = []);
-    await _loadAll();
+    if (_busyAction) return;
+    _busyAction = true;
+    try {
+      final portions = await _repo.getPortions(food.id);
+      if (!mounted) return;
+      final selection = await showAmountSheet(
+        context,
+        food: food,
+        portions: portions,
+        initialGrams: presetGrams,
+      );
+      if (selection == null || !mounted) return;
+      final draft = PendingFoodDraft.fromFood(
+        food,
+        grams: selection.grams,
+        portionLabel: selection.portionLabel,
+      );
+      await _repo.createFoodEntry(
+        entryDate: _dateKey,
+        rawText: selection.portionLabel != null
+            ? '${selection.portionLabel} ${food.name}'
+            : '${selection.grams.round()}g ${food.name}',
+        items: [draft],
+      );
+      if (!mounted) return;
+      _inputController.clear();
+      setState(() => _suggestions = []);
+      await _loadAll();
+    } finally {
+      _busyAction = false;
+    }
   }
 
   Future<void> _submitInput() async {
@@ -365,7 +379,9 @@ class _DiaryScreenState extends State<DiaryScreen>
       //    ask "Want something specific?" before changing the name; No -> Gemini generic estimate.
       if (chosenFood == null) {
         final aiConfig = await _aiStore.load();
+        if (!mounted) return;
 
+        _lookupCancelled = false;
         setState(() {
           _lookingUpOnline = true;
           _statusBanner = 'Looking up "${parsed.query}" online...';
@@ -378,13 +394,12 @@ class _DiaryScreenState extends State<DiaryScreen>
         try {
           final offCandidates =
               await _lookupService.searchOpenFoodFactsCandidates(parsed.query);
+          if (_lookupCancelled || !mounted) return;
 
-          if (mounted) {
-            setState(() {
-              _lookingUpOnline = false;
-              _statusBanner = null;
-            });
-          }
+          setState(() {
+            _lookingUpOnline = false;
+            _statusBanner = null;
+          });
 
           if (offCandidates.isNotEmpty) {
             final exact = offCandidates
@@ -396,8 +411,8 @@ class _DiaryScreenState extends State<DiaryScreen>
             } else if (mounted) {
               final wantSpecific =
                   await showVagueFoodSheet(context, query: parsed.query);
-              if (wantSpecific == null) return; // cancelled
-              if (wantSpecific && mounted) {
+              if (wantSpecific == null || _lookupCancelled || !mounted) return;
+              if (wantSpecific) {
                 remote = await showRemoteVariantPickerSheet(
                   context,
                   title: parsed.query,
@@ -407,13 +422,14 @@ class _DiaryScreenState extends State<DiaryScreen>
             }
           }
 
+          if (_lookupCancelled || !mounted) return;
+
           // If user chose generic ("No") or OFF had no matches -> AI fallback
           if (remote == null) {
             if (!aiConfig.hasKey) {
               lookupError =
                   'No exact Open Food Facts match, and no AI API key is set in Settings.';
             } else {
-              _lookupCancelled = false;
               if (mounted) {
                 setState(() {
                   _lookingUpOnline = true;
@@ -693,48 +709,71 @@ class _DiaryScreenState extends State<DiaryScreen>
     List<EntryItem> items, {
     int initialIndex = 0,
   }) async {
-    final saved = await showEditDiaryEntrySheet(
-      context,
-      repo: _repo,
-      items: items,
-      initialIndex: initialIndex,
-      lookupService: _lookupService,
-    );
-    if (saved == true) {
-      await _loadAll();
+    if (_busyAction) return;
+    _busyAction = true;
+    try {
+      final saved = await showEditDiaryEntrySheet(
+        context,
+        repo: _repo,
+        items: items,
+        initialIndex: initialIndex,
+        lookupService: _lookupService,
+      );
+      if (saved == true && mounted) {
+        await _loadAll();
+      }
+    } finally {
+      _busyAction = false;
     }
   }
 
   Future<void> _openExercisePicker() async {
-    final latestWeight = await _repo.getLatestWeight();
-    final bodyKg = latestWeight?.weightKg ?? 70.0;
-    if (!mounted) return;
-    final picked = await showExercisePickerSheet(
-      context,
-      bodyWeightKg: bodyKg,
-    );
-    if (picked == null || picked.items.isEmpty) return;
-    await _repo.createExerciseEntry(
-      entryDate: _dateKey,
-      rawText: picked.rawText,
-      exercises: picked.items,
-    );
-    await _loadAll();
+    if (_busyAction) return;
+    _busyAction = true;
+    try {
+      final latestWeight = await _repo.getLatestWeight();
+      final bodyKg = latestWeight?.weightKg ?? 70.0;
+      if (!mounted) return;
+      final picked = await showExercisePickerSheet(
+        context,
+        bodyWeightKg: bodyKg,
+      );
+      if (picked == null || picked.items.isEmpty) return;
+      await _repo.createExerciseEntry(
+        entryDate: _dateKey,
+        rawText: picked.rawText,
+        exercises: picked.items,
+      );
+      if (mounted) await _loadAll();
+    } finally {
+      _busyAction = false;
+    }
   }
 
   Future<void> _deleteEntry(int entryId) async {
-    await _repo.deleteEntry(entryId);
-    await _loadAll();
+    if (_busyAction) return;
+    _busyAction = true;
+    try {
+      await _repo.deleteEntry(entryId);
+      if (mounted) await _loadAll();
+    } finally {
+      _busyAction = false;
+    }
   }
 
   Future<void> _toggleStarForItem(EntryItem item) async {
-    if (item.foodId == null) return;
-    final food = await (widget.db.select(widget.db.foods)
-          ..where((t) => t.id.equals(item.foodId!)))
-        .getSingleOrNull();
-    if (food == null) return;
-    await _repo.toggleFoodFavorite(food, defaultGrams: item.grams ?? 100);
-    await _loadAll();
+    if (_busyAction || item.foodId == null) return;
+    _busyAction = true;
+    try {
+      final food = await (widget.db.select(widget.db.foods)
+            ..where((t) => t.id.equals(item.foodId!)))
+          .getSingleOrNull();
+      if (food == null) return;
+      await _repo.toggleFoodFavorite(food, defaultGrams: item.grams ?? 100);
+      if (mounted) await _loadAll();
+    } finally {
+      _busyAction = false;
+    }
   }
 
   DayTotals get _totals {
@@ -1034,7 +1073,10 @@ class _DiaryScreenState extends State<DiaryScreen>
   }
 
   Future<void> _openTodayPlanPanel() async {
-    await showGeneralDialog<void>(
+    if (_busyAction) return;
+    _busyAction = true;
+    try {
+      await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: S.openTodayPlan,
@@ -1090,8 +1132,11 @@ class _DiaryScreenState extends State<DiaryScreen>
         );
       },
     );
-    if (mounted) {
-      await _loadAll();
+      if (mounted) {
+        await _loadAll();
+      }
+    } finally {
+      _busyAction = false;
     }
   }
 
@@ -1258,10 +1303,18 @@ class _DiaryScreenState extends State<DiaryScreen>
     return RemahSurfaceCard(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
       onTap: () async {
-        await Navigator.of(context).push(
-          RemahPageRoute(builder: (_) => WaterScreen(db: widget.db)),
-        );
-        _loadAll();
+        if (_busyAction) return;
+        _busyAction = true;
+        try {
+          await Navigator.of(context).push(
+            RemahPageRoute(
+              builder: (_) => WaterScreen(db: widget.db, entryDate: _dateKey),
+            ),
+          );
+          if (mounted) await _loadAll();
+        } finally {
+          _busyAction = false;
+        }
       },
       child: Row(
         children: [
@@ -1284,8 +1337,14 @@ class _DiaryScreenState extends State<DiaryScreen>
           const SizedBox(width: 8),
           RemahTapScale(
             onTap: () async {
-              await _repo.addWaterGlass(_dateKey);
-              _loadAll();
+              if (_busyAction) return;
+              _busyAction = true;
+              try {
+                await _repo.addWaterGlass(_dateKey);
+                if (mounted) await _loadAll();
+              } finally {
+                _busyAction = false;
+              }
             },
             haptic: true,
             scale: 0.9,

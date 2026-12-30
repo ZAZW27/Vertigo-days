@@ -43,6 +43,7 @@ class _DayPlanCardState extends State<DayPlanCard> {
   Map<int, FoodPriceRange> _foodPrices = {};
   Map<int, PantryStockItem> _pantryByFood = {};
   int _loadGeneration = 0;
+  bool _busy = false;
 
   DateTime get _cleanDate =>
       DateTime(widget.date.year, widget.date.month, widget.date.day);
@@ -114,62 +115,93 @@ class _DayPlanCardState extends State<DayPlanCard> {
     widget.onChanged?.call();
   }
 
+  Future<void> _runGuarded(Future<void> Function() action) async {
+    if (_busy || widget.locked) return;
+    _busy = true;
+    try {
+      await action();
+    } finally {
+      _busy = false;
+    }
+  }
+
   Future<void> _openSmartPlanModal(MealSlot slot, int kcalGoal) async {
-    if (widget.locked) return;
-    await showSmartMealPickerModal(
-      context,
-      repo: widget.repo,
-      entryDate: _cardDateKey,
-      effectiveCalorieGoal: kcalGoal,
-      initialSlot: slot,
-      onChanged: _reloadAndNotify,
-    );
-    await _reloadAndNotify();
+    if (widget.locked || _busy) return;
+    _busy = true;
+    try {
+      await showSmartMealPickerModal(
+        context,
+        repo: widget.repo,
+        entryDate: _cardDateKey,
+        effectiveCalorieGoal: kcalGoal,
+        initialSlot: slot,
+        onChanged: _reloadAndNotify,
+      );
+    } finally {
+      _busy = false;
+    }
   }
 
   Future<void> _autoPlanEntireDayInDiary(int baseGoal) async {
-    if (widget.locked) return;
-    final generated = await showAutoPlanConfigSheet(
-      context,
-      repo: widget.repo,
-      entryDate: _cardDateKey,
-      baseCalorieGoal: baseGoal,
-    );
-    if (generated == true) {
-      await _reloadAndNotify();
+    if (widget.locked || _busy) return;
+    _busy = true;
+    try {
+      final generated = await showAutoPlanConfigSheet(
+        context,
+        repo: widget.repo,
+        entryDate: _cardDateKey,
+        baseCalorieGoal: baseGoal,
+      );
+      if (generated == true && mounted) {
+        await _reloadAndNotify();
+      }
+    } finally {
+      _busy = false;
     }
   }
 
   Future<void> _addPlannedExerciseFromPicker() async {
-    if (widget.locked) return;
-    final latestWeight = await widget.repo.getLatestWeight();
-    final bodyKg = latestWeight?.weightKg ?? 70.0;
-    if (!mounted) return;
-    final picked = await showExercisePickerSheet(
-      context,
-      bodyWeightKg: bodyKg,
-    );
-    if (picked == null || picked.items.isEmpty) return;
-    await widget.repo.addPlannedExercises(
-      entryDate: _cardDateKey,
-      items: picked.items,
-    );
-    await _reloadAndNotify();
+    if (widget.locked || _busy) return;
+    _busy = true;
+    final dateKey = _cardDateKey;
+    try {
+      final latestWeight = await widget.repo.getLatestWeight();
+      final bodyKg = latestWeight?.weightKg ?? 70.0;
+      if (!mounted) return;
+      final picked = await showExercisePickerSheet(
+        context,
+        bodyWeightKg: bodyKg,
+      );
+      if (picked == null || picked.items.isEmpty) return;
+      await widget.repo.addPlannedExercises(
+        entryDate: dateKey,
+        items: picked.items,
+      );
+      if (!mounted) return;
+      await _reloadAndNotify();
+    } finally {
+      _busy = false;
+    }
   }
 
   Future<void> _editPlannedItems(
     List<EntryItem> items, {
     int initialIndex = 0,
   }) async {
-    if (widget.locked) return;
-    final saved = await showEditDiaryEntrySheet(
-      context,
-      repo: widget.repo,
-      items: items,
-      initialIndex: initialIndex,
-    );
-    if (saved == true) {
-      await _reloadAndNotify();
+    if (widget.locked || _busy) return;
+    _busy = true;
+    try {
+      final saved = await showEditDiaryEntrySheet(
+        context,
+        repo: widget.repo,
+        items: items,
+        initialIndex: initialIndex,
+      );
+      if (saved == true && mounted) {
+        await _reloadAndNotify();
+      }
+    } finally {
+      _busy = false;
     }
   }
 
@@ -399,15 +431,15 @@ class _DayPlanCardState extends State<DayPlanCard> {
                             child: GestureDetector(
                               onTap: locked
                                   ? null
-                                  : () async {
-                                      if (widget.locked) return;
-                                      await widget.repo.setPlannedSlotCompleted(
-                                        entry.entry.id,
-                                        !allSlotDone,
-                                      );
-                                      HapticFeedback.selectionClick();
-                                      await _reloadAndNotify();
-                                    },
+                                  : () => _runGuarded(() async {
+                                        await widget.repo
+                                            .setPlannedSlotCompleted(
+                                          entry.entry.id,
+                                          !allSlotDone,
+                                        );
+                                        HapticFeedback.selectionClick();
+                                        await _reloadAndNotify();
+                                      }),
                               child: Padding(
                                 padding: const EdgeInsets.only(right: 8),
                                 child: Text(
@@ -452,16 +484,15 @@ class _DayPlanCardState extends State<DayPlanCard> {
                                 child: GestureDetector(
                                   onTap: locked
                                       ? null
-                                      : () async {
-                                          if (widget.locked) return;
-                                          await widget.repo
-                                              .togglePlannedMealItemCompleted(
-                                            item: item,
-                                            completed: !isDone,
-                                          );
-                                          HapticFeedback.selectionClick();
-                                          await _reloadAndNotify();
-                                        },
+                                      : () => _runGuarded(() async {
+                                            await widget.repo
+                                                .togglePlannedMealItemCompleted(
+                                              item: item,
+                                              completed: !isDone,
+                                            );
+                                            HapticFeedback.selectionClick();
+                                            await _reloadAndNotify();
+                                          }),
                                   behavior: HitTestBehavior.opaque,
                                   child: Padding(
                                     padding: const EdgeInsets.only(right: 8),
@@ -522,12 +553,11 @@ class _DayPlanCardState extends State<DayPlanCard> {
                                 child: GestureDetector(
                                   onTap: locked
                                       ? null
-                                      : () async {
-                                          if (widget.locked) return;
-                                          await widget.repo
-                                              .deletePlannedItem(item.id);
-                                          await _reloadAndNotify();
-                                        },
+                                      : () => _runGuarded(() async {
+                                            await widget.repo
+                                                .deletePlannedItem(item.id);
+                                            await _reloadAndNotify();
+                                          }),
                                   child: const Icon(
                                     Icons.close_rounded,
                                     size: 15,
@@ -605,16 +635,15 @@ class _DayPlanCardState extends State<DayPlanCard> {
                               child: GestureDetector(
                                 onTap: locked
                                     ? null
-                                    : () async {
-                                        if (widget.locked) return;
-                                        await widget.repo
-                                            .togglePlannedExerciseCompleted(
-                                          ex.id,
-                                          !ex.isCompleted,
-                                        );
-                                        HapticFeedback.selectionClick();
-                                        await _reloadAndNotify();
-                                      },
+                                    : () => _runGuarded(() async {
+                                          await widget.repo
+                                              .togglePlannedExerciseCompleted(
+                                            ex.id,
+                                            !ex.isCompleted,
+                                          );
+                                          HapticFeedback.selectionClick();
+                                          await _reloadAndNotify();
+                                        }),
                                 behavior: HitTestBehavior.opaque,
                                 child: Padding(
                                   padding: const EdgeInsets.only(right: 8),
@@ -661,12 +690,11 @@ class _DayPlanCardState extends State<DayPlanCard> {
                               child: GestureDetector(
                                 onTap: locked
                                     ? null
-                                    : () async {
-                                        if (widget.locked) return;
-                                        await widget.repo
-                                            .deletePlannedExercise(ex.id);
-                                        await _reloadAndNotify();
-                                      },
+                                    : () => _runGuarded(() async {
+                                          await widget.repo
+                                              .deletePlannedExercise(ex.id);
+                                          await _reloadAndNotify();
+                                        }),
                                 child: const Icon(
                                   Icons.close_rounded,
                                   size: 15,

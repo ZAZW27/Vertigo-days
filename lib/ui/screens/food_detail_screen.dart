@@ -357,6 +357,7 @@ class _EditFoodSheetState extends State<_EditFoodSheet> {
   late final TextEditingController _noteC =
       TextEditingController(text: widget.food.benefitNote ?? '');
   final FoodPricingFormController _pricingC = FoodPricingFormController();
+  bool _saving = false;
 
   @override
   void initState() {
@@ -469,29 +470,37 @@ class _EditFoodSheetState extends State<_EditFoodSheet> {
             FoodPricingSection(controller: _pricingC),
             const SizedBox(height: 16),
             RemahPrimaryButton(
-              label: 'Save changes',
-              onPressed: () async {
-                if (_nameC.text.trim().isEmpty) return;
-                final updatedName = _nameC.text.trim();
-                await widget.repo.saveCustomFood(
-                  existingId: widget.food.id,
-                  name: updatedName,
-                  kcalPer100g: _parseOpt(_kcalC),
-                  carbsPer100g: _parseOpt(_carbsC),
-                  proteinPer100g: _parseOpt(_proteinC),
-                  fatPer100g: _parseOpt(_fatC),
-                  fiberPer100g: _parseOpt(_fiberC),
-                  sugarPer100g: _parseOpt(_sugarC),
-                  benefitNote:
-                      _noteC.text.trim().isEmpty ? null : _noteC.text.trim(),
-                );
-                await _pricingC.persistForFood(
-                  repo: widget.repo,
-                  foodId: widget.food.id,
-                  foodName: updatedName,
-                );
-                if (context.mounted) Navigator.of(context).pop(true);
-              },
+              label: _saving ? 'Saving...' : 'Save changes',
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      if (_nameC.text.trim().isEmpty) return;
+                      setState(() => _saving = true);
+                      try {
+                        final updatedName = _nameC.text.trim();
+                        await widget.repo.saveCustomFood(
+                          existingId: widget.food.id,
+                          name: updatedName,
+                          kcalPer100g: _parseOpt(_kcalC),
+                          carbsPer100g: _parseOpt(_carbsC),
+                          proteinPer100g: _parseOpt(_proteinC),
+                          fatPer100g: _parseOpt(_fatC),
+                          fiberPer100g: _parseOpt(_fiberC),
+                          sugarPer100g: _parseOpt(_sugarC),
+                          benefitNote: _noteC.text.trim().isEmpty
+                              ? null
+                              : _noteC.text.trim(),
+                        );
+                        await _pricingC.persistForFood(
+                          repo: widget.repo,
+                          foodId: widget.food.id,
+                          foodName: updatedName,
+                        );
+                        if (context.mounted) Navigator.of(context).pop(true);
+                      } finally {
+                        if (mounted) setState(() => _saving = false);
+                      }
+                    },
             ),
           ],
         ),

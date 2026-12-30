@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1875,6 +1876,110 @@ void main() {
       );
 
       await tester.runAsync(db.close);
+    });
+  });
+
+  group('Bug Hunt Regression Tests', () {
+    test('comma after number splits items ("roti 2, susu") while "1,5 porsi" stays one item',
+        () {
+      final split = FoodInputParser.parse('roti 2, susu');
+      expect(split.length, 2);
+      expect(split[0].query.toLowerCase(), 'roti');
+      expect(split[0].quantity, 2);
+      expect(split[1].query.toLowerCase(), 'susu');
+
+      final decimal = FoodInputParser.parse('1,5 porsi nasi goreng');
+      expect(decimal.length, 1);
+      expect(decimal.first.quantity, closeTo(1.5, 0.01));
+      expect(decimal.first.unit, 'porsi');
+      expect(decimal.first.query.toLowerCase(), 'nasi goreng');
+    });
+
+    test('exercise word matching: crunches != running, rowing != row', () {
+      final crunches = ExerciseParser.parse('crunches 20x3', bodyWeightKg: 70);
+      expect(crunches.length, 1);
+      expect(crunches.first.metValue, 4.0);
+
+      final rowing = ExerciseParser.parse('20 mins rowing', bodyWeightKg: 70);
+      expect(rowing.length, 1);
+      expect(rowing.first.metValue, 7.0);
+
+      final rows = ExerciseParser.parse('rows 40kg 10x3', bodyWeightKg: 70);
+      expect(rows.length, 1);
+      expect(rows.first.metValue, 5.0);
+
+      final commaEx = ExerciseParser.parse(
+        'curls 6 kg 12x3, bench press 40 kg 3x10',
+        bodyWeightKg: 70,
+      );
+      expect(commaEx.length, 2);
+    });
+
+    test('with Save foods OFF, newly logged foods do not appear in search or library',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = VertigoRepository(db);
+      await repo.updateSettings(
+        const UserSettingsCompanion(saveFoodsLocally: Value(false)),
+      );
+
+      await repo.saveCustomFood(
+        name: 'Secret Unsaved Snack',
+        kcalPer100g: 250,
+      );
+
+      final searchRes = await repo.searchFoods('Secret Unsaved');
+      final allSaved = await repo.getAllFoods();
+      expect(searchRes, isEmpty);
+      expect(
+        allSaved.where((f) => f.name == 'Secret Unsaved Snack'),
+        isEmpty,
+      );
+    });
+
+    test('strength exercise logged on another date keeps that date in Strength Progress',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = VertigoRepository(db);
+
+      final parsed = ExerciseParser.parse('curls 8 kg 12x3', bodyWeightKg: 70);
+      await repo.createExerciseEntry(
+        entryDate: '2026-11-15',
+        rawText: 'curls 8 kg 12x3',
+        exercises: parsed,
+      );
+
+      final sets = await repo.getAllStrengthSets();
+      expect(sets.length, 1);
+      expect(sets.first.loggedAt.year, 2026);
+      expect(sets.first.loggedAt.month, 11);
+      expect(sets.first.loggedAt.day, 15);
+    });
+
+    test('BodyMetrics NaN guard, stage gap closure, and Gemini empty-parts safety',
+        () {
+      expect(
+        BodyMetrics.fromBmiAndAge(bmi: double.nan, ageYears: 25),
+        isNull,
+      );
+      expect(BodyMetrics.stagesForRange(13.995, 13.999), [1]);
+
+      expect(
+        () => FoodLookupService.parseGeminiNutritionResponse(
+          '{"candidates":[{"content":{"parts":[]}}]}',
+          fallbackName: 'Tempe',
+        ),
+        throwsA(isA<FoodLookupException>()),
+      );
+      expect(
+        () => FoodLookupService.parseGeminiNutritionResponse(
+          'not valid json',
+          fallbackName: 'Tempe',
+        ),
+        throwsA(isA<FoodLookupException>()),
+      );
     });
   });
 }

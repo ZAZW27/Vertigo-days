@@ -47,14 +47,25 @@ class _RemahAppState extends State<RemahApp> {
   }
 
   Future<void> _bootstrap() async {
-    await seedStarterFoodsIfEmpty(widget.db);
-    await VertigoRepository(widget.db).backfillAllFoodPrices();
-    final settings = await widget.db.getSettings();
+    var showOnboarding = false;
+    try {
+      await seedStarterFoodsIfEmpty(widget.db);
+      final settings = await widget.db.getSettings();
+      showOnboarding =
+          !widget.skipOnboardingForTest && !settings.onboardingCompleted;
+    } catch (_) {
+      // Never trap the user on an infinite loading spinner if bootstrap fails.
+    }
     if (!mounted) return;
     setState(() {
-      _showOnboarding =
-          !widget.skipOnboardingForTest && !settings.onboardingCompleted;
+      _showOnboarding = showOnboarding;
       _ready = true;
+    });
+    // Run non-blocking price backfill after first frame so startup stays fast.
+    Future.microtask(() async {
+      try {
+        await VertigoRepository(widget.db).backfillAllFoodPrices();
+      } catch (_) {}
     });
   }
 

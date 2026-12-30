@@ -88,7 +88,7 @@ class RemahProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final clamped = progress.clamp(0.0, 1.0);
+    final clamped = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
     return Container(
       height: height,
       width: double.infinity,

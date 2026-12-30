@@ -55,7 +55,7 @@ class ParsedExerciseItem {
 
 abstract final class ExerciseParser {
   static final RegExp _splitRegex = RegExp(
-    r'\s*(?:(?<!\d),(?!\d)|\+|&|\band\b|\bdan\b)\s*',
+    r'\s*(?:(?<!\d),|,(?!\d)|\+|&|\band\b|\bdan\b)\s*',
     caseSensitive: false,
   );
 
@@ -208,13 +208,45 @@ abstract final class ExerciseParser {
     caseSensitive: false,
   );
 
+  /// Precompiled whole-word MET matchers sorted longest-key-first so
+  /// "crunches" never matches "run" and "rowing" never matches "row".
+  static final List<({String key, double met, RegExp regex})> _metMatchers = () {
+    final entries = metTable.entries.toList()
+      ..sort((a, b) => b.key.length.compareTo(a.key.length));
+    return entries
+        .map(
+          (e) => (
+            key: e.key,
+            met: e.value,
+            regex: RegExp(
+              r'\b' + RegExp.escape(e.key) + r'\b',
+              caseSensitive: false,
+            ),
+          ),
+        )
+        .toList(growable: false);
+  }();
+
+  static final RegExp _distWalkRegex =
+      RegExp(r'\b(walk\w*|jalan(\s+kaki)?)\b', caseSensitive: false);
+  static final RegExp _distCycleRegex =
+      RegExp(r'\b(cycl\w*|bik\w*|bersepeda|sepeda)\b', caseSensitive: false);
+  static final RegExp _distSwimRegex =
+      RegExp(r'\b(swim\w*|swam|berenang|renang)\b', caseSensitive: false);
+  static final RegExp _distJogRegex =
+      RegExp(r'\b(jog\w*)\b', caseSensitive: false);
+  static final RegExp _distHikeRegex =
+      RegExp(r'\b(hik\w*)\b', caseSensitive: false);
+  static final RegExp _distRunRegex =
+      RegExp(r'\b(run|running|ran|lari|sprint\w*)\b', caseSensitive: false);
+
   static bool _hasExerciseKeyword(String text) {
     // Strip supplement names like "pre-workout" / "post-workout" before checking
     final cleaned = text
         .toLowerCase()
         .replaceAll(RegExp(r'\b(pre|post)[\s-]?workout\b'), ' ');
-    for (final key in metTable.keys) {
-      if (RegExp(r'\b' + RegExp.escape(key) + r'\b').hasMatch(cleaned)) {
+    for (final m in _metMatchers) {
+      if (m.regex.hasMatch(cleaned)) {
         return true;
       }
     }
@@ -375,13 +407,8 @@ abstract final class ExerciseParser {
     return results;
   }
 
-  static bool _looksLikeKnownExerciseName(String text) {
-    final lower = text.toLowerCase();
-    for (final key in metTable.keys) {
-      if (lower.contains(key)) return true;
-    }
-    return false;
-  }
+  static bool _looksLikeKnownExerciseName(String text) =>
+      _hasExerciseKeyword(text);
 
   static ParsedExerciseItem? _parseSegment(
     String segment,
@@ -477,29 +504,22 @@ abstract final class ExerciseParser {
         final String displayActivity;
         bool unclear = false;
 
-        if (lowerName.contains('walk') || lowerName.contains('jalan')) {
+        if (_distWalkRegex.hasMatch(lowerName)) {
           speedKmh = 5.0;
           displayActivity = 'Walking';
-        } else if (lowerName.contains('cycl') ||
-            lowerName.contains('bike') ||
-            lowerName.contains('sepeda')) {
+        } else if (_distCycleRegex.hasMatch(lowerName)) {
           speedKmh = 20.0;
           displayActivity = 'Cycling';
-        } else if (lowerName.contains('swim') ||
-            lowerName.contains('swam') ||
-            lowerName.contains('renang')) {
+        } else if (_distSwimRegex.hasMatch(lowerName)) {
           speedKmh = 2.4;
           displayActivity = 'Swimming';
-        } else if (lowerName.contains('jog')) {
+        } else if (_distJogRegex.hasMatch(lowerName)) {
           speedKmh = 8.0;
           displayActivity = 'Jogging';
-        } else if (lowerName.contains('hike') || lowerName.contains('hiking')) {
+        } else if (_distHikeRegex.hasMatch(lowerName)) {
           speedKmh = 4.0;
           displayActivity = 'Hiking';
-        } else if (lowerName.contains('run') ||
-            lowerName.contains('ran') ||
-            lowerName.contains('lari') ||
-            lowerName.contains('sprint')) {
+        } else if (_distRunRegex.hasMatch(lowerName)) {
           speedKmh = 10.0;
           displayActivity = 'Running';
         } else {
@@ -570,8 +590,8 @@ abstract final class ExerciseParser {
 
   static double _lookupMet(String name, {required double fallback}) {
     final lower = name.toLowerCase();
-    for (final entry in metTable.entries) {
-      if (lower.contains(entry.key)) return entry.value;
+    for (final m in _metMatchers) {
+      if (m.regex.hasMatch(lower)) return m.met;
     }
     return fallback;
   }

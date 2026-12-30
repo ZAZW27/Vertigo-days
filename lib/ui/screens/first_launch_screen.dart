@@ -220,25 +220,39 @@ class _FirstLaunchScreenState extends State<FirstLaunchScreen> {
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
-    final repo = VertigoRepository(widget.db);
-    await repo.completeFirstLaunch(
-      calorieGoal: int.tryParse(_kcalController.text.trim()) ?? 2000,
-      carbsGoalG: int.tryParse(_carbsController.text.trim()) ?? 250,
-      proteinGoalG: int.tryParse(_proteinController.text.trim()) ?? 100,
-      fatGoalG: int.tryParse(_fatController.text.trim()) ?? 65,
-      saveFoodsLocally: _saveLocally,
-      initialWeightKg: double.parse(_weightKg.toStringAsFixed(1)),
-      heightCm: double.parse(_heightCm.toStringAsFixed(1)),
-      birthDate: DateFormat('yyyy-MM-dd').format(_birthDate),
-    );
-    if (!mounted) return;
-    setState(() => _saving = false);
-    if (widget.onCompleted != null) {
-      widget.onCompleted!();
-    } else {
-      Navigator.of(context).pop();
+    try {
+      final repo = VertigoRepository(widget.db);
+      final kcal =
+          (int.tryParse(_kcalController.text.trim()) ?? 2000).clamp(500, 10000);
+      final carbs =
+          (int.tryParse(_carbsController.text.trim()) ?? 250).clamp(20, 1500);
+      final protein =
+          (int.tryParse(_proteinController.text.trim()) ?? 100).clamp(20, 600);
+      final fat =
+          (int.tryParse(_fatController.text.trim()) ?? 65).clamp(15, 400);
+      await repo.completeFirstLaunch(
+        calorieGoal: kcal,
+        carbsGoalG: carbs,
+        proteinGoalG: protein,
+        fatGoalG: fat,
+        saveFoodsLocally: _saveLocally,
+        initialWeightKg:
+            double.parse(_weightKg.clamp(20.0, 400.0).toStringAsFixed(1)),
+        heightCm:
+            double.parse(_heightCm.clamp(80.0, 260.0).toStringAsFixed(1)),
+        birthDate: DateFormat('yyyy-MM-dd').format(_birthDate),
+      );
+      if (!mounted) return;
+      if (widget.onCompleted != null) {
+        widget.onCompleted!();
+      } else {
+        Navigator.of(context).pop();
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 

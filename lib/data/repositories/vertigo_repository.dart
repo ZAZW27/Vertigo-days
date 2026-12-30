@@ -438,7 +438,9 @@ class VertigoRepository {
     final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty) return [];
     final variants = await (db.select(db.foods)
-          ..where((t) => t.genericGroup.lower().equals(normalized))
+          ..where((t) =>
+              t.genericGroup.lower().equals(normalized) &
+              t.isSavedToLibrary.equals(true))
           ..orderBy([
             (t) => OrderingTerm.desc(t.isGeneric),
             (t) => OrderingTerm.asc(t.name),
@@ -1042,36 +1044,55 @@ class VertigoRepository {
     return results;
   }
 
+  DateTime _timestampForEntryDate(String entryDate) {
+    final now = DateTime.now();
+    final parts = entryDate.split('-');
+    if (parts.length == 3) {
+      final y = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      final d = int.tryParse(parts[2]);
+      if (y != null && m != null && d != null) {
+        return DateTime(y, m, d, now.hour, now.minute, now.second);
+      }
+    }
+    return now;
+  }
+
   Future<int> createExerciseEntry({
     required String entryDate,
     required String rawText,
     required List<ParsedExerciseItem> exercises,
   }) async {
-    final entryId = await db.into(db.entries).insert(
-          EntriesCompanion.insert(
-            entryDate: entryDate,
-            rawText: rawText,
-            entryType: const Value('exercise'),
-            status: const Value('ready'),
-            isAiEstimate: const Value(false),
-          ),
-        );
-    for (final ex in exercises) {
-      await db.into(db.exerciseSets).insert(
-            ExerciseSetsCompanion.insert(
-              entryId: entryId,
-              exerciseName: ex.exerciseName,
-              category: Value(ex.category),
-              durationMinutes: Value(ex.durationMinutes),
-              weightKg: Value(ex.weightKg),
-              sets: Value(ex.sets),
-              reps: Value(ex.reps),
-              metValue: ex.metValue,
-              estimatedKcal: ex.estimatedKcal,
+    final loggedAt = _timestampForEntryDate(entryDate);
+    return db.transaction(() async {
+      final entryId = await db.into(db.entries).insert(
+            EntriesCompanion.insert(
+              entryDate: entryDate,
+              loggedAt: Value(loggedAt),
+              rawText: rawText,
+              entryType: const Value('exercise'),
+              status: const Value('ready'),
+              isAiEstimate: const Value(false),
             ),
           );
-    }
-    return entryId;
+      for (final ex in exercises) {
+        await db.into(db.exerciseSets).insert(
+              ExerciseSetsCompanion.insert(
+                entryId: entryId,
+                exerciseName: ex.exerciseName,
+                category: Value(ex.category),
+                durationMinutes: Value(ex.durationMinutes),
+                weightKg: Value(ex.weightKg),
+                sets: Value(ex.sets),
+                reps: Value(ex.reps),
+                metValue: ex.metValue,
+                estimatedKcal: ex.estimatedKcal,
+                loggedAt: Value(loggedAt),
+              ),
+            );
+      }
+      return entryId;
+    });
   }
 
   Future<Map<String, String>> getDailySummaryLabels({
@@ -1248,11 +1269,42 @@ class VertigoRepository {
 
   // --- Strength Progress ---
 
-  Future<List<ExerciseSet>> getAllStrengthSets() {
-    return (db.select(db.exerciseSets)
-          ..where((t) => t.category.equals('strength'))
-          ..orderBy([(t) => OrderingTerm.asc(t.loggedAt)]))
-        .get();
+  Future<List<ExerciseSet>> getAllStrengthSets() async {
+    final rows = await db.customSelect('''
+      SELECT es.*, e.entry_date AS parent_entry_date
+      FROM exercise_sets es
+      INNER JOIN entries e ON e.id = es.entry_id
+      WHERE es.category = 'strength'
+      ORDER BY e.entry_date ASC, es.logged_at ASC
+    ''', readsFrom: {db.exerciseSets, db.entries}).get();
+    return rows.map((row) {
+      final base = db.exerciseSets.map(row.data);
+      final parentDate = row.read<String>('parent_entry_date');
+      final parts = parentDate.split('-');
+      if (parts.length == 3) {
+        final y = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        final d = int.tryParse(parts[2]);
+        if (y != null &&
+            m != null &&
+            d != null &&
+            (base.loggedAt.year != y ||
+                base.loggedAt.month != m ||
+                base.loggedAt.day != d)) {
+          return base.copyWith(
+            loggedAt: DateTime(
+              y,
+              m,
+              d,
+              base.loggedAt.hour,
+              base.loggedAt.minute,
+              base.loggedAt.second,
+            ),
+          );
+        }
+      }
+      return base;
+    }).toList();
   }
 
   // --- Weekly Summary ---
@@ -1291,7 +1343,9 @@ class VertigoRepository {
   // --- Meal Planning (Phase 7) ---
 
   Future<List<Food>> getAllFoods() {
-    return (db.select(db.foods)..orderBy([(t) => OrderingTerm.asc(t.name)]))
+    return (db.select(db.foods)
+          ..where((t) => t.isSavedToLibrary.equals(true))
+          ..orderBy([(t) => OrderingTerm.asc(t.name)]))
         .get();
   }
 
@@ -1459,7 +1513,7 @@ class VertigoRepository {
     await (db.update(db.entryItems)..where((t) => t.entryId.equals(entryId)))
         .write(const EntryItemsCompanion(itemStatus: Value('ready')));
     for (final it in items) {
-      if (it.foodId != null) {
+      if (it.foodId != null && it.itemStatus != 'ready') {
         await _consumePantryIfStocked(
           foodId: it.foodId!,
           gramsEaten: it.grams ?? 0,

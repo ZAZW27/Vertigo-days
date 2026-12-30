@@ -328,8 +328,12 @@ class _WeightScreenState extends State<WeightScreen> {
                       ),
                     ),
                     onDismissed: (_) async {
+                      setState(() {
+                        _allWeights =
+                            _allWeights.where((x) => x.id != w.id).toList();
+                      });
                       await _repo.deleteWeight(w.id);
-                      _load();
+                      if (mounted) _load();
                     },
                     child: Column(
                       children: [

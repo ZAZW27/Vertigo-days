@@ -74,6 +74,11 @@ class _RemahDateWheelState extends State<RemahDateWheel>
   @override
   void didUpdateWidget(covariant RemahDateWheel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final now = DateTime.now();
+    final todayNow = DateTime(now.year, now.month, now.day);
+    if (todayNow != _anchorToday) {
+      _anchorToday = todayNow;
+    }
     final target = _dayOffset(widget.selectedDate).toDouble();
     if ((target - _wheelPos).abs() > 0.01 && !_snapController.isAnimating) {
       _animateTo(target, notify: false);
@@ -87,12 +92,14 @@ class _RemahDateWheelState extends State<RemahDateWheel>
   }
 
   int _dayOffset(DateTime d) {
-    final clean = DateTime(d.year, d.month, d.day);
-    return clean.difference(_anchorToday).inDays;
+    final cleanUtc = DateTime.utc(d.year, d.month, d.day);
+    final anchorUtc =
+        DateTime.utc(_anchorToday.year, _anchorToday.month, _anchorToday.day);
+    return cleanUtc.difference(anchorUtc).inDays;
   }
 
   DateTime _dateForOffset(int offset) =>
-      _anchorToday.add(Duration(days: offset));
+      DateTime(_anchorToday.year, _anchorToday.month, _anchorToday.day + offset);
 
   void _animateTo(double target, {bool notify = true}) {
     _snapController.stop();

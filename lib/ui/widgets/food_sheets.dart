@@ -179,10 +179,17 @@ class FoodPricingFormController {
   }
 
   int? _intOpt(TextEditingController c) {
-    final raw = c.text.trim().replaceAll(',', '.');
+    final raw = c.text.trim();
     if (raw.isEmpty) return null;
-    final asDouble = double.tryParse(raw);
-    if (asDouble != null) return asDouble.round();
+    // Handle Indonesian Rupiah thousands separators like "15.000" or "1.500.000"
+    if (RegExp(r'^\d{1,3}(?:\.\d{3})+$').hasMatch(raw)) {
+      return int.tryParse(raw.replaceAll('.', ''));
+    }
+    final normalized = raw.replaceAll(',', '.');
+    final asDouble = double.tryParse(normalized);
+    if (asDouble != null && asDouble.isFinite) {
+      return asDouble.round().clamp(0, 100000000);
+    }
     return int.tryParse(raw.replaceAll(RegExp(r'[^0-9]'), ''));
   }
 
@@ -1170,87 +1177,100 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
     setState(() {});
   }
 
+  bool _confirming = false;
+
   Future<void> _confirm() async {
+    if (_confirming) return;
     final name = _nameC.text.trim();
     if (name.isEmpty) return;
-    final grams = _opt(_gramsC) ?? 100;
+    final rawGrams = _opt(_gramsC);
+    final grams = (rawGrams != null && rawGrams.isFinite && rawGrams > 0)
+        ? rawGrams.clamp(0.1, 100000.0)
+        : 100.0;
     final kcal100 = _opt(_kcalC);
     final carbs100 = _opt(_carbsC);
     final protein100 = _opt(_proteinC);
     final fat100 = _opt(_fatC);
     final note = _noteC.text.trim().isEmpty ? null : _noteC.text.trim();
 
-    final settings = await widget.repo.db.getSettings();
-    int? savedFoodId;
-    if (settings.saveFoodsLocally) {
-      savedFoodId = await widget.repo.saveCustomFood(
-        name: name,
-        kcalPer100g: kcal100,
-        carbsPer100g: carbs100,
-        proteinPer100g: protein100,
-        fatPer100g: fat100,
-        fiberPer100g: widget.result.fiberPer100g,
-        sugarPer100g: widget.result.sugarPer100g,
-        sodiumMgPer100g: widget.result.sodiumMgPer100g,
-        vitaminsJson: widget.result.vitaminsJson,
-        mineralsJson: widget.result.mineralsJson,
-        benefitNote: note,
-        source: widget.result.source,
-        sourceId: widget.result.sourceId,
-        isAiEstimate: widget.result.isAiEstimate,
-        defaultPortionLabel: widget.result.defaultPortionLabel,
-        defaultPortionGrams: widget.result.defaultPortionGrams,
-      );
-    }
-    if (savedFoodId != null || _pricingC.isBoughtByPieces) {
-      await _pricingC.persistForFood(
-        repo: widget.repo,
-        foodId: savedFoodId,
-        foodName: name,
-      );
-    }
-
-    final customPieceG = _pricingC.isBoughtByPieces
-        ? double.tryParse(_pricingC.gramsPerPieceC.text.trim())
-        : null;
-    final pieceGrams = (customPieceG != null && customPieceG > 0)
-        ? customPieceG
-        : widget.result.defaultPortionGrams;
-    String? computedPortionLabel = widget.result.defaultPortionLabel;
-    if (pieceGrams != null && pieceGrams > 0) {
-      final pcs = grams / pieceGrams;
-      if ((pcs - 1.0).abs() >= 0.05) {
-        computedPortionLabel = '${_fmtNum(pcs)} pcs';
+    setState(() => _confirming = true);
+    try {
+      final settings = await widget.repo.db.getSettings();
+      int? savedFoodId;
+      if (settings.saveFoodsLocally) {
+        savedFoodId = await widget.repo.saveCustomFood(
+          name: name,
+          kcalPer100g: kcal100,
+          carbsPer100g: carbs100,
+          proteinPer100g: protein100,
+          fatPer100g: fat100,
+          fiberPer100g: widget.result.fiberPer100g,
+          sugarPer100g: widget.result.sugarPer100g,
+          sodiumMgPer100g: widget.result.sodiumMgPer100g,
+          vitaminsJson: widget.result.vitaminsJson,
+          mineralsJson: widget.result.mineralsJson,
+          benefitNote: note,
+          source: widget.result.source,
+          sourceId: widget.result.sourceId,
+          isAiEstimate: widget.result.isAiEstimate,
+          defaultPortionLabel: widget.result.defaultPortionLabel,
+          defaultPortionGrams: widget.result.defaultPortionGrams,
+        );
       }
-    }
+      if (savedFoodId != null || _pricingC.isBoughtByPieces) {
+        await _pricingC.persistForFood(
+          repo: widget.repo,
+          foodId: savedFoodId,
+          foodName: name,
+        );
+      }
 
-    final f = grams / 100.0;
-    if (!mounted) return;
-    Navigator.of(context).pop(
-      PendingFoodDraft(
-        foodId: savedFoodId,
-        name: name,
-        portionLabel: computedPortionLabel,
-        grams: grams,
-        kcal: kcal100 != null ? kcal100 * f : null,
-        carbs: carbs100 != null ? carbs100 * f : null,
-        protein: protein100 != null ? protein100 * f : null,
-        fat: fat100 != null ? fat100 * f : null,
-        fiber: widget.result.fiberPer100g != null
-            ? widget.result.fiberPer100g! * f
-            : null,
-        sugar: widget.result.sugarPer100g != null
-            ? widget.result.sugarPer100g! * f
-            : null,
-        sodiumMg: widget.result.sodiumMgPer100g != null
-            ? widget.result.sodiumMgPer100g! * f
-            : null,
-        vitaminsJson: widget.result.vitaminsJson,
-        mineralsJson: widget.result.mineralsJson,
-        source: widget.result.source,
-        isAiEstimate: widget.result.isAiEstimate,
-      ),
-    );
+      final customPieceG = _pricingC.isBoughtByPieces
+          ? double.tryParse(
+              _pricingC.gramsPerPieceC.text.trim().replaceAll(',', '.'),
+            )
+          : null;
+      final pieceGrams = (customPieceG != null && customPieceG > 0)
+          ? customPieceG
+          : widget.result.defaultPortionGrams;
+      String? computedPortionLabel = widget.result.defaultPortionLabel;
+      if (pieceGrams != null && pieceGrams > 0) {
+        final pcs = grams / pieceGrams;
+        if ((pcs - 1.0).abs() >= 0.05) {
+          computedPortionLabel = '${_fmtNum(pcs)} pcs';
+        }
+      }
+
+      final f = grams / 100.0;
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        PendingFoodDraft(
+          foodId: savedFoodId,
+          name: name,
+          portionLabel: computedPortionLabel,
+          grams: grams,
+          kcal: kcal100 != null ? kcal100 * f : null,
+          carbs: carbs100 != null ? carbs100 * f : null,
+          protein: protein100 != null ? protein100 * f : null,
+          fat: fat100 != null ? fat100 * f : null,
+          fiber: widget.result.fiberPer100g != null
+              ? widget.result.fiberPer100g! * f
+              : null,
+          sugar: widget.result.sugarPer100g != null
+              ? widget.result.sugarPer100g! * f
+              : null,
+          sodiumMg: widget.result.sodiumMgPer100g != null
+              ? widget.result.sodiumMgPer100g! * f
+              : null,
+          vitaminsJson: widget.result.vitaminsJson,
+          mineralsJson: widget.result.mineralsJson,
+          source: widget.result.source,
+          isAiEstimate: widget.result.isAiEstimate,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
   }
 
   Widget _field(

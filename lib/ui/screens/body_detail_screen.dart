@@ -529,12 +529,12 @@ class _BodyDetailScreenState extends State<BodyDetailScreen> {
             .take(6)
             .toList()
             .reversed
-            .map((w) => BodyMetrics.calculateBmi(weightKg: w.weightKg, heightCm: h)!)
+            .map((w) => BodyMetrics.calculateBmi(weightKg: w.weightKg, heightCm: h))
+            .whereType<double>()
             .toList()
         : <double>[];
 
     return RemahSurfaceCard(
-      onTap: _quickEditHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

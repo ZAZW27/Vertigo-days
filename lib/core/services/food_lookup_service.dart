@@ -913,7 +913,15 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
     String rawBody, {
     required String fallbackName,
   }) {
-    final outer = jsonDecode(rawBody);
+    dynamic outer;
+    try {
+      outer = jsonDecode(rawBody);
+    } on FormatException {
+      throw const FoodLookupException(
+        LookupFailureKind.invalidResponse,
+        'Unexpected Gemini JSON response.',
+      );
+    }
     if (outer is! Map) {
       throw const FoodLookupException(
         LookupFailureKind.invalidResponse,
@@ -927,7 +935,11 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
         'Gemini returned no candidates.',
       );
     }
-    final text = candidates.first['content']?['parts']?.first?['text'];
+    final firstCandidate = candidates.first;
+    final content = firstCandidate is Map ? firstCandidate['content'] : null;
+    final parts = content is Map ? content['parts'] : null;
+    final firstPart = (parts is List && parts.isNotEmpty) ? parts.first : null;
+    final text = firstPart is Map ? firstPart['text'] : null;
     if (text is! String || text.trim().isEmpty) {
       throw const FoodLookupException(
         LookupFailureKind.invalidResponse,

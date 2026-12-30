@@ -344,9 +344,13 @@ class _ExercisePickerSheetState extends State<_ExercisePickerSheet> {
     }
   }
 
+  bool _submitted = false;
+
   void _submit() {
+    if (_submitted) return;
     final selected = _selectedRows;
     if (selected.isEmpty) return;
+    _submitted = true;
     HapticFeedback.mediumImpact();
     final items =
         selected.map((r) => r.toParsedItem(widget.bodyWeightKg)).toList();

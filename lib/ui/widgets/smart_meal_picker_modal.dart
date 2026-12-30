@@ -1088,47 +1088,60 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
     _showInModalFeedback('Added ${meal.name} to ${_slot.label}');
   }
 
+  bool _fillingOffline = false;
+
   Future<void> _autoFillOffline() async {
-    await widget.repo.clearPlannedSlot(widget.entryDate, _slot.label);
-    final drafts = MealPlanEngine.autoGenerateSlotOffline(
-      slot: _slot,
-      allFoods: widget.allFoods,
-      favoriteFoodIds: widget.favoriteFoodIds,
-      logCounts: widget.logCounts,
-      dailyCalorieGoal: widget.effectiveCalorieGoal,
-      pantryByFoodId: _pantryByFoodId,
-      customPrices: _prices,
-      dailyBudgetRp: _dayTarget.budgetRp,
-      regionTier: _dayTarget.regionTier,
-      includeNonLocal: _includeNonLocal,
-    );
-    if (drafts.isEmpty) {
-      _showInModalFeedback('No foods available yet to auto-fill.', isError: true);
-      return;
+    if (_fillingOffline || _aiLoading) return;
+    _fillingOffline = true;
+    final targetSlot = _slot;
+    try {
+      await widget.repo.clearPlannedSlot(widget.entryDate, targetSlot.label);
+      final drafts = MealPlanEngine.autoGenerateSlotOffline(
+        slot: targetSlot,
+        allFoods: widget.allFoods,
+        favoriteFoodIds: widget.favoriteFoodIds,
+        logCounts: widget.logCounts,
+        dailyCalorieGoal: widget.effectiveCalorieGoal,
+        pantryByFoodId: _pantryByFoodId,
+        customPrices: _prices,
+        dailyBudgetRp: _dayTarget.budgetRp,
+        regionTier: _dayTarget.regionTier,
+        includeNonLocal: _includeNonLocal,
+      );
+      if (drafts.isEmpty) {
+        _showInModalFeedback(
+          'No foods available yet to auto-fill.',
+          isError: true,
+        );
+        return;
+      }
+      await widget.repo.addPlannedMealItems(
+        entryDate: widget.entryDate,
+        slot: targetSlot.label,
+        items: drafts,
+      );
+      HapticFeedback.mediumImpact();
+      widget.onMutated?.call();
+      await _refreshPlanned();
+      final names = drafts.map((d) => d.name).join(' + ');
+      _showInModalFeedback('Auto-filled ${targetSlot.label}: $names');
+    } finally {
+      _fillingOffline = false;
     }
-    await widget.repo.addPlannedMealItems(
-      entryDate: widget.entryDate,
-      slot: _slot.label,
-      items: drafts,
-    );
-    HapticFeedback.mediumImpact();
-    widget.onMutated?.call();
-    await _refreshPlanned();
-    final names = drafts.map((d) => d.name).join(' + ');
-    _showInModalFeedback('Auto-filled ${_slot.label}: $names');
   }
 
   Future<void> _autoFillAi() async {
-    if (_aiLoading) return;
+    if (_aiLoading || _fillingOffline) return;
+    final targetSlot = _slot;
     setState(() {
       _aiLoading = true;
-      _bannerMsg = 'Asking AI to build a balanced ${_slot.mealType}...';
+      _bannerMsg = 'Asking AI to build a balanced ${targetSlot.mealType}...';
       _bannerIsError = false;
     });
     try {
       final config = await _aiStore.load();
       final drafts = await MealPlanEngine.autoGenerateSlotWithAi(
-        slot: _slot,
+        slot: targetSlot,
         allFoods: widget.allFoods,
         dailyCalorieGoal: widget.effectiveCalorieGoal,
         config: config,
@@ -1137,6 +1150,7 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
         regionTier: _dayTarget.regionTier,
         pantryItems: widget.pantryItems,
       );
+      if (!mounted) return;
       if (drafts.isEmpty) {
         _showInModalFeedback(
           'AI returned no items — try turning "Allow non-local foods" ON or tap Auto-fill.',
@@ -1144,17 +1158,17 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
         );
         return;
       }
-      await widget.repo.clearPlannedSlot(widget.entryDate, _slot.label);
+      await widget.repo.clearPlannedSlot(widget.entryDate, targetSlot.label);
       await widget.repo.addPlannedMealItems(
         entryDate: widget.entryDate,
-        slot: _slot.label,
+        slot: targetSlot.label,
         items: drafts,
       );
       HapticFeedback.mediumImpact();
       widget.onMutated?.call();
       await _refreshPlanned();
       _showInModalFeedback(
-        'AI planned ${_slot.label}: ${drafts.map((d) => d.name).join(" + ")}',
+        'AI planned ${targetSlot.label}: ${drafts.map((d) => d.name).join(" + ")}',
       );
     } on FoodLookupException catch (e) {
       _showInModalFeedback(e.message, isError: true);

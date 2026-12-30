@@ -182,13 +182,17 @@ class AiConfigStore {
 
       final models = <AiModelInfo>[];
       if (rawModels != null && rawModels.isNotEmpty) {
-        final decoded = jsonDecode(rawModels);
-        if (decoded is List) {
-          for (final item in decoded) {
-            if (item is Map<String, dynamic>) {
-              models.add(AiModelInfo.fromJson(item));
+        try {
+          final decoded = jsonDecode(rawModels);
+          if (decoded is List) {
+            for (final item in decoded) {
+              if (item is Map<String, dynamic>) {
+                models.add(AiModelInfo.fromJson(item));
+              }
             }
           }
+        } catch (_) {
+          // Ignore corrupt model cache without discarding a valid API key.
         }
       }
 
