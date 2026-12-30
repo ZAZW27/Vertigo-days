@@ -52,13 +52,17 @@ class _DiaryScreenState extends State<DiaryScreen> {
   int _planRefreshToken = 0;
   int _waterGlasses = 0;
 
-  bool get _isFutureDate {
+  DateTime get _todayClean {
     final now = DateTime.now();
-    final todayClean = DateTime(now.year, now.month, now.day);
-    final selClean =
-        DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
-    return selClean.isAfter(todayClean);
+    return DateTime(now.year, now.month, now.day);
   }
+
+  DateTime get _selectedClean =>
+      DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
+
+  bool get _isPastDate => _selectedClean.isBefore(_todayClean);
+
+  bool get _isFutureDate => _selectedClean.isAfter(_todayClean);
   List<Food> _recentFoods = [];
   List<Favorite> _favorites = [];
   List<Food> _suggestions = [];
@@ -791,9 +795,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
     final fatGoal = settings?.fatGoalG ?? 65;
     final waterGoal = settings?.waterGoalGlasses ?? 8;
     final totals = _totals;
-    final showPlanSection = _isFutureDate ||
-        _plannedEntries.isNotEmpty ||
-        _plannedExercises.isNotEmpty;
+    final showPlanSection = _isPastDate || _isFutureDate;
+    final keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 40;
 
     final midItems = <Widget>[
       _buildCaloriesCard(totals, kcalGoal, baseGoal),
@@ -811,7 +814,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
         ),
         const SizedBox(height: 12),
       ],
-      if (_entries.isEmpty && !showPlanSection)
+      if (_entries.isEmpty && !_isFutureDate)
         _buildEmptyDiaryState(kcalGoal, baseGoal)
       else
         ..._entries.map(
@@ -822,8 +825,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
         ),
     ];
 
-    return Column(
+    return Stack(
       children: [
+        Column(
+          children: [
         Expanded(
           child: NotificationListener<ScrollEndNotification>(
             onNotification: _handleHeaderScrollEnd,
@@ -978,8 +983,112 @@ class _DiaryScreenState extends State<DiaryScreen> {
         if (_suggestions.isNotEmpty) _buildSuggestionsBar(),
         if (_suggestions.isEmpty) _buildRecentChips(),
         _buildChatInputBar(),
+          ],
+        ),
+        if (!keyboardOpen)
+          Align(
+            alignment: Alignment.centerRight,
+            child: GestureDetector(
+              key: const ValueKey('today_plan_pen_tab'),
+              behavior: HitTestBehavior.opaque,
+              onTap: _openTodayPlanPanel,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  widthFactor: 1.0,
+                  heightFactor: 1.0,
+                  child: Container(
+                    width: 44,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: RemahColors.accent,
+                      borderRadius: const BorderRadius.horizontal(
+                        left: Radius.circular(18),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.16),
+                          blurRadius: 8,
+                          offset: const Offset(-2, 2),
+                        ),
+                      ],
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.edit_rounded,
+                      size: 20,
+                      color: RemahColors.text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
+  }
+
+  Future<void> _openTodayPlanPanel() async {
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: S.openTodayPlan,
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (dialogCtx, _, _) {
+        final screenWidth = MediaQuery.of(dialogCtx).size.width;
+        return Align(
+          alignment: Alignment.centerRight,
+          child: GestureDetector(
+            onHorizontalDragEnd: (details) {
+              if ((details.primaryVelocity ?? 0) > 260) {
+                Navigator.of(dialogCtx).pop();
+              }
+            },
+            child: SafeArea(
+              child: SizedBox(
+                width: screenWidth * 0.90,
+                height: double.infinity,
+                child: Material(
+                  color: RemahColors.bg,
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(24),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                    child: DayPlanCard(
+                      key: const ValueKey('today_plan_panel_card'),
+                      repo: _repo,
+                      date: _todayClean,
+                      locked: false,
+                      onChanged: _loadAll,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(1.0, 0.0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        );
+      },
+    );
+    if (mounted) {
+      await _loadAll();
+    }
   }
 
   Widget _buildCaloriesCard(DayTotals totals, int goal, int baseGoal) {

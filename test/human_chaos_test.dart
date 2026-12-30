@@ -735,13 +735,21 @@ void main() {
       // 3. Verify "If all done:" sub-label is shown under Exercise on the Calories card!
       expect(find.textContaining('If all done:'), findsOneWidget);
 
-      // 4. Scroll down to Exercise Plan & check the last workout checkbox -> realised burn updates live!
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -450));
+      // 4. Open Today's slide-out plan panel via the right-edge pen tab & check the workout checkbox!
+      await tester.tap(find.byKey(const ValueKey('today_plan_pen_tab')));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -450));
+
+      await tester.drag(
+        find.byKey(const ValueKey('today_plan_panel_card')),
+        const Offset(0, -450),
+      );
       await tester.pumpAndSettle();
       final uncheckedBoxes = find.byIcon(Icons.check_box_outline_blank_rounded);
       expect(uncheckedBoxes, findsWidgets);
+      await tester.ensureVisible(uncheckedBoxes.last);
+      await tester.pumpAndSettle();
       await tester.tap(uncheckedBoxes.last);
       await tester
           .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
