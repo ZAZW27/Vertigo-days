@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/services/ai_provider_config.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/core/theme/remah_theme.dart';
@@ -1852,6 +1853,9 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
   late int _activeIndex = widget.initialIndex;
   int _slideDirection = 1;
   double _dragOffsetY = 0.0;
+  bool _listExpanded = false;
+  double _peekDragUp = 0.0;
+  double _listHeaderDragDown = 0.0;
   bool _saving = false;
   bool _closingPromptOpen = false;
   bool _disposed = false;
@@ -1949,6 +1953,25 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
     if (_cards.length <= 1) return;
     final next = (_activeIndex + delta + _cards.length) % _cards.length;
     _bringCardToFront(next);
+  }
+
+  void _expandFoodList() {
+    if (_cards.length <= 1 || _listExpanded) return;
+    FocusScope.of(context).unfocus();
+    HapticFeedback.selectionClick();
+    setState(() {
+      _listExpanded = true;
+      _peekDragUp = 0.0;
+      _listHeaderDragDown = 0.0;
+    });
+  }
+
+  void _collapseFoodList() {
+    if (!_listExpanded) return;
+    setState(() {
+      _listExpanded = false;
+      _listHeaderDragDown = 0.0;
+    });
   }
 
   Future<void> _attemptClose() async {
@@ -2425,71 +2448,157 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
     );
   }
 
-  Future<void> _showAllCardsJumpPicker() async {
-    final picked = await showModalBottomSheet<int>(
-      context: context,
-      backgroundColor: RemahColors.surface,
-      builder: (ctx) => SafeArea(
+  Widget _buildExpandedFoodList(double maxListHeight) {
+    return Container(
+      key: const ValueKey('expanded_food_list_sheet'),
+      constraints: BoxConstraints(maxHeight: maxListHeight),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: RemahColors.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.24),
+            blurRadius: 8,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'All foods in this entry (${_cards.length})',
-                style:
-                    RemahTypography.title.copyWith(color: RemahColors.onSurface),
-              ),
-              const SizedBox(height: 10),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 280),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: _cards.length,
-                  separatorBuilder: (_, _) =>
-                      const Divider(color: RemahColors.onSurface14),
-                  itemBuilder: (ctx, idx) {
-                    final c = _cards[idx];
-                    final active = idx == _activeIndex;
-                    return ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        c.displayTitle,
-                        style: RemahTypography.bodyStrong.copyWith(
-                          color: c.isDirty
-                              ? RemahColors.accent
-                              : RemahColors.onSurface,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              key: const ValueKey('expanded_food_list_header'),
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragStart: (_) => _listHeaderDragDown = 0.0,
+              onVerticalDragUpdate: (d) {
+                _listHeaderDragDown += d.delta.dy;
+              },
+              onVerticalDragEnd: (d) {
+                final vy = d.primaryVelocity ?? 0.0;
+                final shouldCollapse = _listHeaderDragDown > 30.0 || vy > 300.0;
+                _listHeaderDragDown = 0.0;
+                if (shouldCollapse) {
+                  _collapseFoodList();
+                }
+              },
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 14, 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: RemahColors.onSurface40,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            S.allFoodsCount(_cards.length),
+                            style: RemahTypography.bodyStrong.copyWith(
+                              color: RemahColors.onSurface,
+                              fontSize: 15,
+                            ),
+                          ),
                         ),
-                      ),
-                      subtitle: Text(
-                        '${(c.currentGrams ?? c.origGrams).round()} g${c.isDirty ? " · Edited" : ""}',
-                        style: RemahTypography.caption,
-                      ),
-                      trailing: active
-                          ? const RemahNutrientChip(
-                              label: 'Front',
-                              highlighted: true,
-                            )
-                          : const Icon(
-                              Icons.chevron_right_rounded,
+                        GestureDetector(
+                          onTap: _collapseFoodList,
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 22,
                               color: RemahColors.onSurface72,
                             ),
-                      onTap: () => Navigator.of(ctx).pop(idx),
-                    );
-                  },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+            const Divider(color: RemahColors.onSurface14, height: 1),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+                itemCount: _cards.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 6),
+                itemBuilder: (_, idx) {
+                  final c = _cards[idx];
+                  final isEdited = c.isDirty;
+                  final isActive = idx == _activeIndex;
+                  final rowBg = isEdited
+                      ? RemahColors.accent
+                      : (isActive
+                          ? RemahColors.onSurface14
+                          : RemahColors.onSurface10);
+                  final titleColor =
+                      isEdited ? RemahColors.text : RemahColors.onSurface;
+                  final spinnerColor =
+                      isEdited ? RemahColors.text : RemahColors.accent;
+                  return GestureDetector(
+                    key: ValueKey('expanded_food_row_${c.originalItem.id}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      _bringCardToFront(idx);
+                      _collapseFoodList();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: rowBg,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              c.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: RemahTypography.bodyStrong.copyWith(
+                                color: titleColor,
+                                fontWeight: isEdited || isActive
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (c.isLookingUp) ...[
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: spinnerColor,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         ),
       ),
     );
-    if (picked != null) {
-      _bringCardToFront(picked);
-    }
   }
 
   Future<void> _saveAll() async {
@@ -3132,7 +3241,11 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          _attemptClose();
+          if (_listExpanded) {
+            _collapseFoodList();
+          } else {
+            _attemptClose();
+          }
         }
       },
       child: Padding(
@@ -3151,8 +3264,13 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                 ),
               ),
 
-              // 2. Tight full-width card deck + front active card
-              Transform.translate(
+              // 2. Expanded full food list OR tight full-width card deck + front active card
+              if (_listExpanded)
+                _buildExpandedFoodList(
+                  (media.size.height * 0.60).clamp(200.0, maxTotalHeight),
+                )
+              else
+                Transform.translate(
                 offset: Offset(0, _dragOffsetY),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxHeight: maxTotalHeight),
@@ -3198,6 +3316,19 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                     'stacked_bg_card_${bgCard.originalItem.id}'),
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () => _bringCardToFront(cardIdx),
+                                onVerticalDragStart: (_) => _peekDragUp = 0.0,
+                                onVerticalDragUpdate: (d) {
+                                  _peekDragUp += -d.delta.dy;
+                                },
+                                onVerticalDragEnd: (d) {
+                                  final vy = d.primaryVelocity ?? 0.0;
+                                  final shouldExpand =
+                                      _peekDragUp > 30.0 || vy < -300.0;
+                                  _peekDragUp = 0.0;
+                                  if (shouldExpand) {
+                                    _expandFoodList();
+                                  }
+                                },
                                 onHorizontalDragEnd: (details) {
                                   final vx =
                                       details.primaryVelocity ?? 0.0;
@@ -3276,7 +3407,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                             GestureDetector(
                                               key: const ValueKey(
                                                   'stacked_plus_more_badge'),
-                                              onTap: _showAllCardsJumpPicker,
+                                              onTap: _expandFoodList,
                                               child: Container(
                                                 padding:
                                                     const EdgeInsets.symmetric(

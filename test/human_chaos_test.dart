@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/services/ai_provider_config.dart';
 import 'package:remah/core/services/body_metrics.dart';
@@ -16,6 +17,8 @@ import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/main.dart';
+import 'package:remah/ui/screens/diary_screen.dart';
+import 'package:remah/ui/widgets/day_plan_card.dart';
 import 'package:remah/ui/widgets/exercise_picker_sheet.dart';
 import 'package:remah/ui/widgets/food_sheets.dart';
 import 'package:remah/ui/widgets/remah_date_wheel.dart';
@@ -1437,6 +1440,439 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.widgetWithText(TextField, 'Food name'), findsOneWidget);
       expect(find.widgetWithText(TextField, 'kcal / 100g'), findsNothing);
+
+      await tester.runAsync(db.close);
+    });
+  });
+
+  group('DayPlanCard, Slide-Out Panel, Past Lock & Expanded Food List', () {
+    testWidgets('Panel adds to today while another date is selected',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final tomorrow = today.add(const Duration(days: 1));
+      final todayKey = DateFormat('yyyy-MM-dd').format(today);
+      final tomorrowKey = DateFormat('yyyy-MM-dd').format(tomorrow);
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        await repo.backfillAllFoodPrices();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(db: db, initialDate: tomorrow),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+
+      // Open Today's slide-out plan panel via the right-edge pen tab while viewing tomorrow
+      await tester.tap(find.byKey(const ValueKey('today_plan_pen_tab')));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+
+      final panelCard = find.byKey(const ValueKey('today_plan_panel_card'));
+      expect(panelCard, findsOneWidget);
+      expect(
+        find.descendant(
+          of: panelCard,
+          matching: find.textContaining('Today ·'),
+        ),
+        findsOneWidget,
+      );
+
+      // Tap "+ Pick" inside the panel and add the first food
+      await tester.tap(
+        find.descendant(of: panelCard, matching: find.text('+ Pick')),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.add_rounded).last);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+
+      final todayPlanned =
+          await tester.runAsync(() => repo.getPlannedEntriesForDate(todayKey));
+      final tomorrowPlanned = await tester
+          .runAsync(() => repo.getPlannedEntriesForDate(tomorrowKey));
+
+      expect(todayPlanned, isNotEmpty);
+      expect(tomorrowPlanned, isEmpty);
+
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets(
+        'Past card is locked; Edit unlocks; changing date locks it again',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final yesterday = today.subtract(const Duration(days: 1));
+      final yesterdayKey = DateFormat('yyyy-MM-dd').format(yesterday);
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        final yogurt = (await repo.searchFoods('Greek yogurt')).first;
+        await repo.addPlannedMealItems(
+          entryDate: yesterdayKey,
+          slot: 'Morning',
+          items: [PendingFoodDraft.fromFood(yogurt, grams: 150)],
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(db: db, initialDate: yesterday),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      final lockBtn = find.byKey(ValueKey('day_plan_lock_btn_$yesterdayKey'));
+      expect(lockBtn, findsOneWidget);
+      expect(
+        find.descendant(of: lockBtn, matching: find.text('Edit')),
+        findsOneWidget,
+      );
+      expect(tester.widget<DayPlanCard>(find.byType(DayPlanCard)).locked, isTrue);
+
+      // Tap Edit -> unlocks & switches label to Done
+      await tester.tap(lockBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: lockBtn, matching: find.text('Done')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<DayPlanCard>(find.byType(DayPlanCard)).locked,
+        isFalse,
+      );
+
+      // Change date to today via the date wheel "Today" button -> then return to yesterday -> locked again!
+      await tester.tap(find.text('Today').first);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+      expect(find.byType(DayPlanCard), findsNothing);
+
+      // Tap yesterday in the date wheel
+      final yesterdayWheelChip = find.descendant(
+        of: find.byType(RemahDateWheel),
+        matching: find.text('${yesterday.day}'),
+      );
+      await tester.tap(yesterdayWheelChip.first);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<DayPlanCard>(find.byType(DayPlanCard)).locked, isTrue);
+      expect(
+        find.descendant(of: lockBtn, matching: find.text('Edit')),
+        findsOneWidget,
+      );
+
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets("Locked controls don't write to the database", (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final yesterday = today.subtract(const Duration(days: 1));
+      final yesterdayKey = DateFormat('yyyy-MM-dd').format(yesterday);
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        final yogurt = (await repo.searchFoods('Greek yogurt')).first;
+        await repo.addPlannedMealItems(
+          entryDate: yesterdayKey,
+          slot: 'Morning',
+          items: [PendingFoodDraft.fromFood(yogurt, grams: 150)],
+        );
+        final exItems = MealPlanEngine.autoGenerateExercisePlan(
+          targetBurnKcal: 250,
+          bodyWeightKg: 70,
+        ).take(1).toList();
+        await repo.addPlannedExercises(
+          entryDate: yesterdayKey,
+          items: exItems,
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(db: db, initialDate: yesterday),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      final cardFinder = find.byType(DayPlanCard);
+      expect(tester.widget<DayPlanCard>(cardFinder).locked, isTrue);
+
+      // Try tapping every write control inside the locked DayPlanCard
+      await tester.tap(
+        find.descendant(of: cardFinder, matching: find.text('Auto Day')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.descendant(of: cardFinder, matching: find.text('+ Pick')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.descendant(of: cardFinder, matching: find.text('Check all')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.descendant(of: cardFinder, matching: find.text('+ Add')).first,
+      );
+      await tester.pump();
+      await tester.tap(
+        find.descendant(of: cardFinder, matching: find.text('Greek yogurt')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find
+            .descendant(
+              of: cardFinder,
+              matching: find.byIcon(Icons.check_box_outline_blank_rounded),
+            )
+            .first,
+      );
+      await tester.pump();
+      await tester.tap(
+        find
+            .descendant(
+              of: cardFinder,
+              matching: find.byIcon(Icons.close_rounded),
+            )
+            .first,
+      );
+      await tester.pump();
+
+      // Scroll down to Exercise Plan & try tapping exercise checkbox, remove, and + Add
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
+      await tester.pumpAndSettle();
+
+      final exChecks = find.descendant(
+        of: cardFinder,
+        matching: find.byIcon(Icons.check_box_outline_blank_rounded),
+      );
+      await tester.tap(exChecks.last);
+      await tester.pump();
+      final exCloses = find.descendant(
+        of: cardFinder,
+        matching: find.byIcon(Icons.close_rounded),
+      );
+      await tester.tap(exCloses.last);
+      await tester.pump();
+
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+
+      // Confirm zero writes happened in SQLite & no editor/modal opened
+      final plannedMeals = await tester
+          .runAsync(() => repo.getPlannedEntriesForDate(yesterdayKey));
+      final plannedEx = await tester
+          .runAsync(() => repo.getPlannedExercisesForDate(yesterdayKey));
+      expect(plannedMeals!.single.items.single.itemStatus, 'planned');
+      expect(plannedEx!.single.isCompleted, isFalse);
+      expect(find.text('Save changes'), findsNothing);
+      expect(find.text('Configure Auto-Plan'), findsNothing);
+
+      await tester.runAsync(db.close);
+    });
+
+    testWidgets('Expanding and collapsing the list keeps unsaved edits',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      late VertigoRepository repo;
+      late List<EntryItem> fiveItems;
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        repo = VertigoRepository(db);
+        final foods = await repo.getAllFoods();
+        await repo.createFoodEntry(
+          entryDate: '2026-12-30',
+          rawText: '5 foods for expand test',
+          items: [
+            PendingFoodDraft.fromFood(foods[0], grams: 100),
+            PendingFoodDraft.fromFood(foods[1], grams: 100),
+            PendingFoodDraft.fromFood(foods[2], grams: 100),
+            PendingFoodDraft.fromFood(foods[3], grams: 100),
+            PendingFoodDraft.fromFood(foods[4], grams: 100),
+          ],
+        );
+        fiveItems = (await repo.getEntriesForDate('2026-12-30')).first.items;
+      });
+
+      late BuildContext hostContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                hostContext = ctx;
+                return ElevatedButton(
+                  onPressed: () => showEditDiaryEntrySheet(
+                    ctx,
+                    repo: repo,
+                    items: fiveItems,
+                  ),
+                  child: const Text('Open 5-Food Sheet'),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open 5-Food Sheet'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+
+      // Edit active card #1 grams: 100 -> 222
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Grams eaten (g)'),
+        '222',
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Drag up > 30px on a peeking strip to expand full food list
+      final peekCard =
+          find.byKey(ValueKey('stacked_bg_card_${fiveItems[1].id}'));
+      await tester.drag(peekCard, const Offset(0, -80));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('expanded_food_list_sheet')),
+        findsOneWidget,
+      );
+      for (final item in fiveItems) {
+        expect(
+          find.byKey(ValueKey('expanded_food_row_${item.id}')),
+          findsOneWidget,
+        );
+      }
+
+      // 2. Press Back -> collapses ONLY, does NOT close the sheet, keeps unsaved "222"!
+      await Navigator.of(hostContext).maybePop();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('expanded_food_list_sheet')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('active_edit_card_surface')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, 'Grams eaten (g)'))
+            .controller!
+            .text,
+        '222',
+      );
+
+      // 3. Tap "+1" badge -> expands full list, then drag down on header -> collapses & keeps "222"
+      await tester.tap(find.byKey(const ValueKey('stacked_plus_more_badge')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('expanded_food_list_sheet')),
+        findsOneWidget,
+      );
+
+      await tester.drag(
+        find.byKey(const ValueKey('expanded_food_list_header')),
+        const Offset(0, 80),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('expanded_food_list_sheet')),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, 'Grams eaten (g)'))
+            .controller!
+            .text,
+        '222',
+      );
+
+      // 4. Tap "+1" badge, tap food #5 row -> makes food #5 active & collapses, then jump back to food #1 -> still "222"!
+      await tester.tap(find.byKey(const ValueKey('stacked_plus_more_badge')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('expanded_food_row_${fiveItems[4].id}')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(ValueKey('food_title_input_${fiveItems[4].id}')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('stacked_plus_more_badge')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('expanded_food_row_${fiveItems[0].id}')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, 'Grams eaten (g)'))
+            .controller!
+            .text,
+        '222',
+      );
 
       await tester.runAsync(db.close);
     });
