@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart' show compute;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -1060,7 +1062,7 @@ Return ONLY valid JSON with this exact schema (use null if unknown, never invent
       );
     }
 
-    final b64 = base64Encode(imageBytes);
+    final b64 = await compute(base64Encode, imageBytes);
     const prompt =
         'Identify every distinct food or drink visible in this meal photo. '
         'Return ONLY valid JSON with this exact shape (no markdown, no explanation):\n'

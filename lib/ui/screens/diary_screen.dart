@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
@@ -52,6 +54,8 @@ class _DiaryScreenState extends State<DiaryScreen>
   List<PlannedExerciseItem> _plannedExercises = [];
   int _planRefreshToken = 0;
   int _loadGeneration = 0;
+  int _searchGeneration = 0;
+  Timer? _searchDebounce;
   bool _pastPlanUnlocked = false;
   bool _busyAction = false;
   int _waterGlasses = 0;
@@ -86,6 +90,7 @@ class _DiaryScreenState extends State<DiaryScreen>
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _inputController.removeListener(_onInputChanged);
     _inputController.dispose();
@@ -131,43 +136,80 @@ class _DiaryScreenState extends State<DiaryScreen>
     return false;
   }
 
-  Future<void> _onInputChanged() async {
+  void _onInputChanged() {
     final text = _inputController.text;
     final nonEmpty = text.trim().isNotEmpty;
     if (nonEmpty != _hasText) {
       setState(() => _hasText = nonEmpty);
     }
 
+    _searchDebounce?.cancel();
     // Extract the last comma/"dan"/"and"-separated token for live FTS5 autocomplete
     final lastToken = text
-        .split(RegExp(r'(?:,|\band\b|\bdan\b)', caseSensitive: false))
+        .split(RegExp(r'(?:(?<!\d),|,(?!\d)|\band\b|\bdan\b)', caseSensitive: false))
         .last
         .trim();
     if (lastToken.length < 2) {
+      _searchGeneration++;
       if (_suggestions.isNotEmpty) setState(() => _suggestions = []);
       return;
     }
-    final matches = await _repo.searchFoods(lastToken, limit: 6);
-    if (!mounted) return;
-    setState(() => _suggestions = matches);
+    final gen = ++_searchGeneration;
+    _searchDebounce = Timer(const Duration(milliseconds: 120), () async {
+      final matches = await _repo.searchFoods(lastToken, limit: 6);
+      if (!mounted || gen != _searchGeneration) return;
+      setState(() => _suggestions = matches);
+    });
+  }
+
+  Future<void> _reloadWaterOnly() async {
+    final targetDateKey = _dateKey;
+    final water = await _repo.getWaterGlassesForDate(targetDateKey);
+    if (!mounted || targetDateKey != _dateKey) return;
+    setState(() => _waterGlasses = water);
+    final settings = _settings;
+    final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    if (settings != null && targetDateKey == todayKey) {
+      final t = _totals;
+      HomeWidgetSync.update(
+        remainingKcal: t.remainingKcal(settings.calorieGoal).round(),
+        foodKcal: t.foodKcal.round(),
+        exerciseKcal: t.exerciseKcal.round(),
+        goalKcal: settings.calorieGoal,
+        carbsG: t.carbsG.round(),
+        proteinG: t.proteinG.round(),
+        fatG: t.fatG.round(),
+        waterGlasses: water,
+        waterGoal: settings.waterGoalGlasses,
+      );
+    }
   }
 
   Future<void> _loadAll() async {
     final targetDateKey = _dateKey;
     final gen = ++_loadGeneration;
     final settings = await widget.db.getSettings();
-    final dayTarget = await _repo.getDayTarget(targetDateKey);
-    final entries = await _repo.getEntriesForDate(targetDateKey);
-    final planned = await _repo.getPlannedEntriesForDate(targetDateKey);
-    final plannedEx = await _repo.getPlannedExercisesForDate(targetDateKey);
-    final water = await _repo.getWaterGlassesForDate(targetDateKey);
-    final recent = await _repo.getRecentFoods(limit: 8);
-    final favs = await _repo.getFavorites();
-    final summaries =
-        await _repo.getDailySummaryLabels(calorieGoal: settings.calorieGoal);
-    final overGoal =
-        await _repo.getOverGoalDates(calorieGoal: settings.calorieGoal);
+    final results = await Future.wait<dynamic>([
+      _repo.getDayTarget(targetDateKey),
+      _repo.getEntriesForDate(targetDateKey),
+      _repo.getPlannedEntriesForDate(targetDateKey),
+      _repo.getPlannedExercisesForDate(targetDateKey),
+      _repo.getWaterGlassesForDate(targetDateKey),
+      _repo.getRecentFoods(limit: 8),
+      _repo.getFavorites(),
+      _repo.getDailySummaryLabels(calorieGoal: settings.calorieGoal),
+      _repo.getOverGoalDates(calorieGoal: settings.calorieGoal),
+    ]);
     if (!mounted || gen != _loadGeneration || targetDateKey != _dateKey) return;
+    final dayTarget = results[0] as DayTargetConfig;
+    final entries = results[1] as List<DiaryEntryWithItems>;
+    final planned = results[2] as List<DiaryEntryWithItems>;
+    final plannedEx = results[3] as List<PlannedExerciseItem>;
+    final water = results[4] as int;
+    final recent = results[5] as List<Food>;
+    final favs = results[6] as List<Favorite>;
+    final summaries = results[7] as Map<String, String>;
+    final overGoal = results[8] as Set<String>;
     setState(() {
       _settings = settings;
       _dayTarget = dayTarget;
@@ -1341,7 +1383,7 @@ class _DiaryScreenState extends State<DiaryScreen>
               _busyAction = true;
               try {
                 await _repo.addWaterGlass(_dateKey);
-                if (mounted) await _loadAll();
+                if (mounted) await _reloadWaterOnly();
               } finally {
                 _busyAction = false;
               }

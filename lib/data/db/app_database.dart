@@ -197,6 +197,7 @@ class AppDatabase extends _$AppDatabase {
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
           await _ensurePlanningAndBudgetTables();
+          await _ensurePerformanceIndexes();
         },
       );
 
@@ -248,6 +249,26 @@ class AppDatabase extends _$AppDatabase {
         is_completed INTEGER NOT NULL DEFAULT 0
       );
     ''');
+  }
+
+  /// Non-destructive indexes for fast date/diary/food lookups on low-RAM phones.
+  Future<void> _ensurePerformanceIndexes() async {
+    const statements = [
+      'CREATE INDEX IF NOT EXISTS idx_entries_date_status ON entries(entry_date, status)',
+      'CREATE INDEX IF NOT EXISTS idx_entry_items_entry_id ON entry_items(entry_id)',
+      'CREATE INDEX IF NOT EXISTS idx_entry_items_food_status ON entry_items(food_id, item_status)',
+      'CREATE INDEX IF NOT EXISTS idx_exercise_sets_entry_id ON exercise_sets(entry_id)',
+      'CREATE INDEX IF NOT EXISTS idx_exercise_sets_cat_logged ON exercise_sets(category, logged_at)',
+      'CREATE INDEX IF NOT EXISTS idx_water_logs_date ON water_logs(log_date)',
+      'CREATE INDEX IF NOT EXISTS idx_food_portions_food_id ON food_portions(food_id)',
+      'CREATE INDEX IF NOT EXISTS idx_food_aliases_food_id ON food_aliases(food_id)',
+      'CREATE INDEX IF NOT EXISTS idx_planned_exercises_date ON planned_exercises(entry_date)',
+      'CREATE INDEX IF NOT EXISTS idx_weights_recorded ON weights(recorded_at DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_foods_saved_used ON foods(is_saved_to_library, last_used_at DESC)',
+    ];
+    for (final sql in statements) {
+      await customStatement(sql);
+    }
   }
 
   Future<void> _createFts5Index() async {

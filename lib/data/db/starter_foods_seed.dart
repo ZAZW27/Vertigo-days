@@ -255,42 +255,44 @@ Future<void> seedStarterFoodsIfEmpty(AppDatabase db) async {
     ),
   ];
 
-  for (final seed in seeds) {
-    final foodId = await db.into(db.foods).insert(
-          FoodsCompanion.insert(
-            name: seed.name,
-            genericGroup: Value(seed.genericGroup),
-            isGeneric: Value(seed.isGeneric),
-            kcalPer100g: Value(seed.kcal),
-            proteinPer100g: Value(seed.protein),
-            carbsPer100g: Value(seed.carbs),
-            fatPer100g: Value(seed.fat),
-            fiberPer100g: Value(seed.fiber),
-            sugarPer100g: Value(seed.sugar),
-            vitaminsJson: Value(seed.vitaminsJson),
-            mineralsJson: Value(seed.mineralsJson),
-            benefitNote: Value(seed.benefitNote),
-            source: const Value('starter'),
-          ),
-        );
-
-    for (final alias in seed.aliases) {
-      await db.into(db.foodAliases).insert(
-            FoodAliasesCompanion.insert(foodId: foodId, alias: alias),
-          );
-    }
-    for (final (label, grams, isDefault) in seed.portions) {
-      await db.into(db.foodPortions).insert(
-            FoodPortionsCompanion.insert(
-              foodId: foodId,
-              label: label,
-              grams: grams,
-              isDefault: Value(isDefault),
+  await db.transaction(() async {
+    for (final seed in seeds) {
+      final foodId = await db.into(db.foods).insert(
+            FoodsCompanion.insert(
+              name: seed.name,
+              genericGroup: Value(seed.genericGroup),
+              isGeneric: Value(seed.isGeneric),
+              kcalPer100g: Value(seed.kcal),
+              proteinPer100g: Value(seed.protein),
+              carbsPer100g: Value(seed.carbs),
+              fatPer100g: Value(seed.fat),
+              fiberPer100g: Value(seed.fiber),
+              sugarPer100g: Value(seed.sugar),
+              vitaminsJson: Value(seed.vitaminsJson),
+              mineralsJson: Value(seed.mineralsJson),
+              benefitNote: Value(seed.benefitNote),
+              source: const Value('starter'),
             ),
           );
+
+      for (final alias in seed.aliases) {
+        await db.into(db.foodAliases).insert(
+              FoodAliasesCompanion.insert(foodId: foodId, alias: alias),
+            );
+      }
+      for (final (label, grams, isDefault) in seed.portions) {
+        await db.into(db.foodPortions).insert(
+              FoodPortionsCompanion.insert(
+                foodId: foodId,
+                label: label,
+                grams: grams,
+                isDefault: Value(isDefault),
+              ),
+            );
+      }
+      await db.syncFoodFts(foodId);
     }
-    await db.syncFoodFts(foodId);
-  }
+  });
 }
 
 class _FoodSeed {

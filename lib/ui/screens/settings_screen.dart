@@ -25,6 +25,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
+  late final Stream<UserSetting> _settingsStream = _repo.watchSettings();
   final AiConfigStore _aiStore = AiConfigStore();
   final FoodLookupService _lookupService = FoodLookupService();
 
@@ -241,7 +242,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final numFmt = NumberFormat('#,###');
     return StreamBuilder<UserSetting>(
-      stream: _repo.watchSettings(),
+      stream: _settingsStream,
       builder: (context, snapshot) {
         final settings = snapshot.data;
         final kcal = settings?.calorieGoal ?? 2000;

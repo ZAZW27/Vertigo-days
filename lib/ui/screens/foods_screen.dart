@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
@@ -25,6 +27,8 @@ class _FoodsScreenState extends State<FoodsScreen> {
   List<Favorite> _favorites = [];
   Map<int, FoodPriceRange> _prices = {};
   Map<int, PantryStockItem> _pantryByFood = {};
+  Timer? _searchDebounce;
+  int _loadGen = 0;
 
   @override
   void initState() {
@@ -34,17 +38,30 @@ class _FoodsScreenState extends State<FoodsScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 140), _load);
+  }
+
   Future<void> _load() async {
     final q = _searchController.text.trim();
-    final foods = await _repo.searchFoods(q, limit: 60);
-    final favs = await _repo.getFavorites();
-    final prices = await _repo.getAllFoodPrices();
-    final pantry = await _repo.getPantryStock();
-    if (!mounted) return;
+    final gen = ++_loadGen;
+    final results = await Future.wait<dynamic>([
+      _repo.searchFoods(q, limit: 60),
+      _repo.getFavorites(),
+      _repo.getAllFoodPrices(),
+      _repo.getPantryStock(),
+    ]);
+    if (!mounted || gen != _loadGen) return;
+    final foods = results[0] as List<Food>;
+    final favs = results[1] as List<Favorite>;
+    final prices = results[2] as Map<int, FoodPriceRange>;
+    final pantry = results[3] as List<PantryStockItem>;
     setState(() {
       _savedFoods = foods;
       _prices = prices;
@@ -109,7 +126,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
           child: RemahSearchField(
             hint: _tabIndex == 0 ? 'Search saved foods' : 'Search favorites',
             controller: _searchController,
-            onChanged: (_) => _load(),
+            onChanged: _onSearchChanged,
           ),
         ),
         const SizedBox(height: 8),

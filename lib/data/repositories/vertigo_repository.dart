@@ -671,50 +671,53 @@ class VertigoRepository {
   }) async {
     final hasPending = items.any((i) => i.itemStatus == 'pending');
     final hasAi = items.any((i) => i.isAiEstimate);
-    final entryId = await db.into(db.entries).insert(
-          EntriesCompanion.insert(
-            entryDate: entryDate,
-            rawText: rawText,
-            entryType: const Value('food'),
-            status: Value(hasPending ? 'pending' : 'ready'),
-            isAiEstimate: Value(hasAi),
-          ),
-        );
-
-    final now = DateTime.now();
-    for (final item in items) {
-      await db.into(db.entryItems).insert(
-            EntryItemsCompanion.insert(
-              entryId: entryId,
-              foodId: Value(item.foodId),
-              name: item.name,
-              portionLabel: Value(item.portionLabel),
-              grams: Value(item.grams),
-              kcal: Value(item.kcal),
-              protein: Value(item.protein),
-              carbs: Value(item.carbs),
-              fat: Value(item.fat),
-              fiber: Value(item.fiber),
-              sugar: Value(item.sugar),
-              sodiumMg: Value(item.sodiumMg),
-              vitaminsJson: Value(item.vitaminsJson),
-              mineralsJson: Value(item.mineralsJson),
-              source: Value(item.source),
-              isAiEstimate: Value(item.isAiEstimate),
-              itemStatus: Value(item.itemStatus),
+    return db.transaction(() async {
+      final entryId = await db.into(db.entries).insert(
+            EntriesCompanion.insert(
+              entryDate: entryDate,
+              rawText: rawText,
+              entryType: const Value('food'),
+              status: Value(hasPending ? 'pending' : 'ready'),
+              isAiEstimate: Value(hasAi),
             ),
           );
-      if (item.foodId != null) {
-        await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
-            .write(FoodsCompanion(lastUsedAt: Value(now)));
-        await _maybeAutoFavorite(item.foodId!, defaultGrams: item.grams ?? 100);
-        await _consumePantryIfStocked(
-          foodId: item.foodId!,
-          gramsEaten: item.grams ?? 0,
-        );
+
+      final now = DateTime.now();
+      for (final item in items) {
+        await db.into(db.entryItems).insert(
+              EntryItemsCompanion.insert(
+                entryId: entryId,
+                foodId: Value(item.foodId),
+                name: item.name,
+                portionLabel: Value(item.portionLabel),
+                grams: Value(item.grams),
+                kcal: Value(item.kcal),
+                protein: Value(item.protein),
+                carbs: Value(item.carbs),
+                fat: Value(item.fat),
+                fiber: Value(item.fiber),
+                sugar: Value(item.sugar),
+                sodiumMg: Value(item.sodiumMg),
+                vitaminsJson: Value(item.vitaminsJson),
+                mineralsJson: Value(item.mineralsJson),
+                source: Value(item.source),
+                isAiEstimate: Value(item.isAiEstimate),
+                itemStatus: Value(item.itemStatus),
+              ),
+            );
+        if (item.foodId != null) {
+          await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
+              .write(FoodsCompanion(lastUsedAt: Value(now)));
+          await _maybeAutoFavorite(item.foodId!,
+              defaultGrams: item.grams ?? 100);
+          await _consumePantryIfStocked(
+            foodId: item.foodId!,
+            gramsEaten: item.grams ?? 0,
+          );
+        }
       }
-    }
-    return entryId;
+      return entryId;
+    });
   }
 
   /// Automatically promotes a frequently eaten food into Favorites once it has
@@ -1029,19 +1032,34 @@ class VertigoRepository {
               t.entryDate.equals(entryDate) & t.status.isNotValue('planned'))
           ..orderBy([(t) => OrderingTerm.desc(t.loggedAt)]))
         .get();
-    final results = <DiaryEntryWithItems>[];
-    for (final entry in entryRows) {
-      final items = await (db.select(db.entryItems)
-            ..where((t) => t.entryId.equals(entry.id)))
-          .get();
-      final exRows = await (db.select(db.exerciseSets)
-            ..where((t) => t.entryId.equals(entry.id)))
-          .get();
-      results.add(
-        DiaryEntryWithItems(entry: entry, items: items, exercises: exRows),
-      );
+    if (entryRows.isEmpty) return const [];
+
+    final ids = entryRows.map((e) => e.id).toList();
+    final allItems = await (db.select(db.entryItems)
+          ..where((t) => t.entryId.isIn(ids)))
+        .get();
+    final allEx = await (db.select(db.exerciseSets)
+          ..where((t) => t.entryId.isIn(ids)))
+        .get();
+
+    final itemsByEntry = <int, List<EntryItem>>{};
+    for (final it in allItems) {
+      (itemsByEntry[it.entryId] ??= []).add(it);
     }
-    return results;
+    final exByEntry = <int, List<ExerciseSet>>{};
+    for (final ex in allEx) {
+      (exByEntry[ex.entryId] ??= []).add(ex);
+    }
+
+    return entryRows
+        .map(
+          (entry) => DiaryEntryWithItems(
+            entry: entry,
+            items: itemsByEntry[entry.id] ?? const [],
+            exercises: exByEntry[entry.id] ?? const [],
+          ),
+        )
+        .toList();
   }
 
   DateTime _timestampForEntryDate(String entryDate) {
@@ -1417,12 +1435,21 @@ class VertigoRepository {
           ..where((t) =>
               t.entryDate.equals(entryDate) & t.status.equals('planned')))
         .get();
+    if (entryRows.isEmpty) return const [];
+
+    final ids = entryRows.map((e) => e.id).toList();
+    final allItems = await (db.select(db.entryItems)
+          ..where((t) => t.entryId.isIn(ids)))
+        .get();
+    final itemsByEntry = <int, List<EntryItem>>{};
+    for (final it in allItems) {
+      (itemsByEntry[it.entryId] ??= []).add(it);
+    }
+
     final results = <DiaryEntryWithItems>[];
     for (final entry in entryRows) {
-      final items = await (db.select(db.entryItems)
-            ..where((t) => t.entryId.equals(entry.id)))
-          .get();
-      if (items.isNotEmpty) {
+      final items = itemsByEntry[entry.id];
+      if (items != null && items.isNotEmpty) {
         results.add(DiaryEntryWithItems(entry: entry, items: items));
       }
     }
@@ -1602,27 +1629,30 @@ class VertigoRepository {
     required String entryDate,
     required List<ParsedExerciseItem> items,
   }) async {
-    for (final ex in items) {
-      await db.customStatement(
-        '''
-        INSERT INTO planned_exercises (
-          entry_date, exercise_name, category, duration_minutes,
-          met_value, estimated_kcal, weight_kg, sets, reps, is_completed
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-        ''',
-        [
-          entryDate,
-          ex.exerciseName,
-          ex.category,
-          ex.durationMinutes,
-          ex.metValue,
-          ex.estimatedKcal,
-          ex.weightKg,
-          ex.sets,
-          ex.reps,
-        ],
-      );
-    }
+    if (items.isEmpty) return;
+    await db.transaction(() async {
+      for (final ex in items) {
+        await db.customStatement(
+          '''
+          INSERT INTO planned_exercises (
+            entry_date, exercise_name, category, duration_minutes,
+            met_value, estimated_kcal, weight_kg, sets, reps, is_completed
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          ''',
+          [
+            entryDate,
+            ex.exerciseName,
+            ex.category,
+            ex.durationMinutes,
+            ex.metValue,
+            ex.estimatedKcal,
+            ex.weightKg,
+            ex.sets,
+            ex.reps,
+          ],
+        );
+      }
+    });
   }
 
   Future<void> clearPlannedExercisesForDate(String entryDate) async {
@@ -1834,8 +1864,14 @@ class VertigoRepository {
   /// Ensures 100% of foods in SQLite have a realistic Rupiah price row in `food_prices`
   /// without overwriting any manual prices the user has edited.
   Future<void> backfillAllFoodPrices() async {
-    final all = await (db.select(db.foods)).get();
-    if (all.isEmpty) return;
+    final missingRows = await db.customSelect('''
+      SELECT f.id AS fid, f.name AS fname
+      FROM foods f
+      LEFT JOIN food_prices fp ON fp.food_id = f.id
+      WHERE fp.food_id IS NULL
+    ''').get();
+    if (missingRows.isEmpty) return;
+
     final portionRows = await (db.select(db.foodPortions)
           ..orderBy([(t) => OrderingTerm.desc(t.isDefault)]))
         .get();
@@ -1844,20 +1880,24 @@ class VertigoRepository {
       defaultPortionByFood.putIfAbsent(p.foodId, () => p.grams);
     }
 
-    for (final food in all) {
-      final est = estimateDefaultPriceForFoodName(
-        foodId: food.id,
-        name: food.name,
-        portionGrams: defaultPortionByFood[food.id],
-      );
-      await db.customStatement(
-        '''
-        INSERT OR IGNORE INTO food_prices (food_id, price_min_rp, price_max_rp, per_grams)
-        VALUES (?, ?, ?, ?)
-        ''',
-        [est.foodId, est.priceMinRp, est.priceMaxRp, est.perGrams],
-      );
-    }
+    await db.transaction(() async {
+      for (final row in missingRows) {
+        final fid = row.read<int>('fid');
+        final fname = row.read<String>('fname');
+        final est = estimateDefaultPriceForFoodName(
+          foodId: fid,
+          name: fname,
+          portionGrams: defaultPortionByFood[fid],
+        );
+        await db.customStatement(
+          '''
+          INSERT OR IGNORE INTO food_prices (food_id, price_min_rp, price_max_rp, per_grams)
+          VALUES (?, ?, ?, ?)
+          ''',
+          [est.foodId, est.priceMinRp, est.priceMaxRp, est.perGrams],
+        );
+      }
+    });
   }
 
   Future<void> saveFoodPrice(FoodPriceRange price) async {

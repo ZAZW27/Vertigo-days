@@ -50,6 +50,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
     with SingleTickerProviderStateMixin {
   late final DateTime _anchorToday;
   late double _wheelPos; // days offset from _anchorToday (0.0 = today)
+  static final DateFormat _isoDateFmt = DateFormat('yyyy-MM-dd');
   late final AnimationController _snapController;
   Animation<double>? _snapAnim;
   int _lastHapticDay = 0;
@@ -425,7 +426,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                           final isToday = offset == 0;
                           final isUpcoming = offset > 0;
                           final date = _dateForOffset(offset);
-                          final key = DateFormat('yyyy-MM-dd').format(date);
+                          final key = _isoDateFmt.format(date);
                           final hasPlanOrLog =
                               widget.daySummaries.containsKey(key);
                           // Hide summary label on the bottom-left outer +2 chip so its text
