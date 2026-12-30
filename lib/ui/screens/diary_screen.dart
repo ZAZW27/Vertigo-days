@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/services/ai_provider_config.dart';
@@ -13,6 +12,7 @@ import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/screens/sub_screens.dart';
+import 'package:remah/ui/widgets/day_plan_card.dart';
 import 'package:remah/ui/widgets/exercise_picker_sheet.dart';
 import 'package:remah/ui/widgets/food_sheets.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
@@ -49,8 +49,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   List<DiaryEntryWithItems> _entries = [];
   List<DiaryEntryWithItems> _plannedEntries = [];
   List<PlannedExerciseItem> _plannedExercises = [];
-  Map<int, FoodPriceRange> _foodPrices = {};
-  Map<int, PantryStockItem> _pantryByFood = {};
+  int _planRefreshToken = 0;
   int _waterGlasses = 0;
 
   bool get _isFutureDate {
@@ -139,8 +138,6 @@ class _DiaryScreenState extends State<DiaryScreen> {
     final entries = await _repo.getEntriesForDate(_dateKey);
     final planned = await _repo.getPlannedEntriesForDate(_dateKey);
     final plannedEx = await _repo.getPlannedExercisesForDate(_dateKey);
-    final foodPrices = await _repo.getAllFoodPrices();
-    final pantryList = await _repo.getPantryStock();
     final water = await _repo.getWaterGlassesForDate(_dateKey);
     final recent = await _repo.getRecentFoods(limit: 8);
     final favs = await _repo.getFavorites();
@@ -155,11 +152,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
       _entries = entries;
       _plannedEntries = planned;
       _plannedExercises = plannedEx;
-      _foodPrices = foodPrices;
-      _pantryByFood = {
-        for (final p in pantryList)
-          if (p.foodId != null && p.piecesLeft > 0) p.foodId!: p,
-      };
+      _planRefreshToken++;
       _waterGlasses = water;
       _recentFoods = recent;
       _favorites = favs;
@@ -810,7 +803,12 @@ class _DiaryScreenState extends State<DiaryScreen> {
       _buildWaterCard(waterGoal),
       const SizedBox(height: 14),
       if (showPlanSection) ...[
-        _buildDiaryPlanSection(kcalGoal, baseGoal),
+        DayPlanCard(
+          repo: _repo,
+          date: _selectedDate,
+          refreshToken: _planRefreshToken,
+          onChanged: _loadAll,
+        ),
         const SizedBox(height: 12),
       ],
       if (_entries.isEmpty && !showPlanSection)
@@ -1489,46 +1487,6 @@ class _DiaryScreenState extends State<DiaryScreen> {
     }
   }
 
-  Future<void> _openSmartPlanModal(MealSlot slot, int kcalGoal) async {
-    await showSmartMealPickerModal(
-      context,
-      repo: _repo,
-      entryDate: _dateKey,
-      effectiveCalorieGoal: kcalGoal,
-      initialSlot: slot,
-      onChanged: _loadAll,
-    );
-    await _loadAll();
-  }
-
-  Future<void> _autoPlanEntireDayInDiary(int baseGoal) async {
-    final generated = await showAutoPlanConfigSheet(
-      context,
-      repo: _repo,
-      entryDate: _dateKey,
-      baseCalorieGoal: baseGoal,
-    );
-    if (generated == true) {
-      await _loadAll();
-    }
-  }
-
-  Future<void> _addPlannedExerciseFromPicker() async {
-    final latestWeight = await _repo.getLatestWeight();
-    final bodyKg = latestWeight?.weightKg ?? 70.0;
-    if (!mounted) return;
-    final picked = await showExercisePickerSheet(
-      context,
-      bodyWeightKg: bodyKg,
-    );
-    if (picked == null || picked.items.isEmpty) return;
-    await _repo.addPlannedExercises(
-      entryDate: _dateKey,
-      items: picked.items,
-    );
-    await _loadAll();
-  }
-
   Future<String?> _askPlanSlotForFutureInput() {
     return showModalBottomSheet<String>(
       context: context,
@@ -1595,414 +1553,6 @@ class _DiaryScreenState extends State<DiaryScreen> {
     );
   }
 
-  Widget _buildDiaryPlanSection(int kcalGoal, int baseGoal) {
-    double totalPlannedFoodKcal = 0;
-    double realisedPlannedFoodKcal = 0;
-    int estMinRp = 0;
-    int estMaxRp = 0;
-    final region = _dayTarget?.regionTier ?? 'standard';
-    final mult = MealPlanEngine.regionMultiplier(region);
-
-    for (final e in _plannedEntries) {
-      for (final it in e.items) {
-        final k = it.kcal ?? 0;
-        totalPlannedFoodKcal += k;
-        if (it.itemStatus == 'ready') {
-          realisedPlannedFoodKcal += k;
-        }
-        final g = it.grams ?? 100.0;
-        if (it.foodId != null && (_pantryByFood[it.foodId!]?.piecesLeft ?? 0) >= 1) {
-          // Stocked in Pantry -> Rp 0 extra cash
-        } else if (it.foodId != null && _foodPrices[it.foodId!] != null) {
-          final (mn, mx) = _foodPrices[it.foodId!]!.estimateForGrams(g);
-          estMinRp += ((mn * mult) / 500).round() * 500;
-          estMaxRp += ((mx * mult) / 500).round() * 500;
-        } else {
-          final fallback = VertigoRepository.estimateDefaultPriceForFoodName(
-            foodId: 0,
-            name: it.name,
-            portionGrams: g,
-          );
-          final (mn, mx) = fallback.estimateForGrams(g);
-          estMinRp += ((mn * mult) / 500).round() * 500;
-          estMaxRp += ((mx * mult) / 500).round() * 500;
-        }
-      }
-    }
-
-    final totalPlannedExBurn = _plannedExercises.fold(
-      0.0,
-      (s, ex) => s + ex.estimatedKcal,
-    );
-    final realisedPlannedExBurn = _plannedExercises
-        .where((ex) => ex.isCompleted)
-        .fold(0.0, (s, ex) => s + ex.estimatedKcal);
-
-    final budgetRp = _dayTarget?.budgetRp;
-    String fmtRpK(int v) => v >= 1000
-        ? '${(v / 1000).toStringAsFixed(v % 1000 == 0 ? 0 : 1)}k'
-        : '$v';
-    final costSummary = estMaxRp > 0
-        ? (estMinRp == estMaxRp
-            ? ' · Est. Rp ${fmtRpK(estMinRp)}'
-            : ' · Est. Rp ${fmtRpK(estMinRp)}–${fmtRpK(estMaxRp)}')
-        : (_plannedEntries.isNotEmpty ? ' · Rp 0 (Pantry)' : '');
-    final budgetSummary = (budgetRp != null && budgetRp > 0)
-        ? ' / Rp ${fmtRpK(budgetRp)}'
-        : '';
-
-    return RemahSurfaceCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _isFutureDate
-                          ? 'Day Plan & Realisation'
-                          : 'Today\'s Plan vs. Realisation',
-                      style: RemahTypography.bodyStrong,
-                    ),
-                    Text(
-                      'Eaten ${realisedPlannedFoodKcal.round()} / ${totalPlannedFoodKcal.round()} kcal$costSummary$budgetSummary',
-                      style: RemahTypography.caption,
-                    ),
-                  ],
-                ),
-              ),
-              GestureDetector(
-                onTap: () => _autoPlanEntireDayInDiary(baseGoal),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: RemahColors.accent,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 13,
-                        color: RemahColors.text,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Auto Day',
-                        style: RemahTypography.caption.copyWith(
-                          color: RemahColors.text,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              GestureDetector(
-                onTap: () => _openSmartPlanModal(MealSlot.morning, kcalGoal),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: RemahColors.onSurface14,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '+ Pick',
-                    style: RemahTypography.caption.copyWith(
-                      color: RemahColors.accent,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ...MealSlot.values.map((slot) {
-            final tag = 'Plan · ${slot.label}';
-            final entry = _plannedEntries
-                .where((e) => e.entry.rawText == tag)
-                .firstOrNull;
-            final slotKcal = entry == null
-                ? 0
-                : entry.items.fold(0.0, (s, i) => s + (i.kcal ?? 0)).round();
-            final allSlotDone = entry != null &&
-                entry.items.isNotEmpty &&
-                entry.items.every((i) => i.itemStatus == 'ready');
-
-            return Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: RemahColors.onSurface10,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${slot.label} · ${slot.mealType}${slotKcal > 0 ? " ($slotKcal kcal)" : ""}',
-                          style: RemahTypography.bodyStrong
-                              .copyWith(fontSize: 13.5),
-                        ),
-                      ),
-                      if (entry != null && entry.items.isNotEmpty) ...[
-                        GestureDetector(
-                          onTap: () async {
-                            await _repo.setPlannedSlotCompleted(
-                              entry.entry.id,
-                              !allSlotDone,
-                            );
-                            HapticFeedback.selectionClick();
-                            await _loadAll();
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: Text(
-                              allSlotDone ? 'Uncheck' : 'Check all',
-                              style: RemahTypography.caption.copyWith(
-                                color: RemahColors.accent,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      GestureDetector(
-                        onTap: () => _openSmartPlanModal(slot, kcalGoal),
-                        child: Text(
-                          '+ Add',
-                          style: RemahTypography.caption.copyWith(
-                            color: RemahColors.onSurface,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (entry != null && entry.items.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    ...List.generate(entry.items.length, (pIdx) {
-                      final item = entry.items[pIdx];
-                      final isDone = item.itemStatus == 'ready';
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 5),
-                        child: Row(
-                          children: [
-                            GestureDetector(
-                              onTap: () async {
-                                await _repo.togglePlannedMealItemCompleted(
-                                  item: item,
-                                  completed: !isDone,
-                                );
-                                HapticFeedback.selectionClick();
-                                await _loadAll();
-                              },
-                              behavior: HitTestBehavior.opaque,
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: Icon(
-                                  isDone
-                                      ? Icons.check_box_rounded
-                                      : Icons.check_box_outline_blank_rounded,
-                                  size: 19,
-                                  color: isDone
-                                      ? RemahColors.accent
-                                      : RemahColors.onSurface72,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: GestureDetector(
-                                onTap: () => _editDiaryEntryItems(
-                                  entry.items,
-                                  initialIndex: pIdx,
-                                ),
-                                child: Text(
-                                  item.name,
-                                  style: RemahTypography.body.copyWith(
-                                    color: isDone
-                                        ? RemahColors.onSurface72
-                                        : RemahColors.onSurface,
-                                    fontSize: 13,
-                                    decoration: isDone
-                                        ? TextDecoration.lineThrough
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => _editDiaryEntryItems(
-                                entry.items,
-                                initialIndex: pIdx,
-                              ),
-                              child: Text(
-                                '${item.portionLabel != null ? "${item.portionLabel} · " : ""}${item.grams?.round() ?? 100}g · ${item.kcal?.round() ?? 0} kcal',
-                                style: RemahTypography.caption.copyWith(
-                                  color: isDone
-                                      ? RemahColors.accent
-                                      : RemahColors.onSurface72,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            GestureDetector(
-                              onTap: () async {
-                                await _repo.deletePlannedItem(item.id);
-                                await _loadAll();
-                              },
-                              child: const Icon(
-                                Icons.close_rounded,
-                                size: 15,
-                                color: RemahColors.onSurface72,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                  ],
-                ],
-              ),
-            );
-          }),
-
-          // EXERCISE PLAN SECTION (Plan vs. Realisation Checklist)
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: RemahColors.onSurface10,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.fitness_center_rounded,
-                      size: 15,
-                      color: RemahColors.accent,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _plannedExercises.isEmpty
-                            ? 'Exercise Plan'
-                            : 'Exercise Plan (${realisedPlannedExBurn.round()} / ${totalPlannedExBurn.round()} kcal burned)',
-                        style: RemahTypography.bodyStrong
-                            .copyWith(fontSize: 13.5),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: _addPlannedExerciseFromPicker,
-                      child: Text(
-                        '+ Add',
-                        style: RemahTypography.caption.copyWith(
-                          color: RemahColors.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_plannedExercises.isEmpty) ...[
-                  const SizedBox(height: 4),
-                  const Text(
-                    'No workouts planned yet. Tap "+ Add" or "Auto Day" to build a checkable workout plan.',
-                    style: RemahTypography.caption,
-                  ),
-                ] else ...[
-                  const SizedBox(height: 6),
-                  ..._plannedExercises.map((ex) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 5),
-                      child: Row(
-                        children: [
-                          GestureDetector(
-                            onTap: () async {
-                              await _repo.togglePlannedExerciseCompleted(
-                                ex.id,
-                                !ex.isCompleted,
-                              );
-                              HapticFeedback.selectionClick();
-                              await _loadAll();
-                            },
-                            behavior: HitTestBehavior.opaque,
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: Icon(
-                                ex.isCompleted
-                                    ? Icons.check_box_rounded
-                                    : Icons.check_box_outline_blank_rounded,
-                                size: 19,
-                                color: ex.isCompleted
-                                    ? RemahColors.accent
-                                    : RemahColors.onSurface72,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: Text(
-                              '${ex.exerciseName} · ${ex.subtitle}',
-                              style: RemahTypography.body.copyWith(
-                                color: ex.isCompleted
-                                    ? RemahColors.onSurface72
-                                    : RemahColors.onSurface,
-                                fontSize: 13,
-                                decoration: ex.isCompleted
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '-${ex.estimatedKcal.round()} kcal',
-                            style: RemahTypography.caption.copyWith(
-                              color: ex.isCompleted
-                                  ? RemahColors.accent
-                                  : RemahColors.onSurface72,
-                              fontWeight: ex.isCompleted
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          GestureDetector(
-                            onTap: () async {
-                              await _repo.deletePlannedExercise(ex.id);
-                              await _loadAll();
-                            },
-                            child: const Icon(
-                              Icons.close_rounded,
-                              size: 15,
-                              color: RemahColors.onSurface72,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildEmptyDiaryState(int kcalGoal, int baseGoal) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 22),
@@ -2031,7 +1581,17 @@ class _DiaryScreenState extends State<DiaryScreen> {
             alignment: WrapAlignment.center,
             children: [
               GestureDetector(
-                onTap: () => _autoPlanEntireDayInDiary(baseGoal),
+                onTap: () async {
+                  final generated = await showAutoPlanConfigSheet(
+                    context,
+                    repo: _repo,
+                    entryDate: _dateKey,
+                    baseCalorieGoal: baseGoal,
+                  );
+                  if (generated == true) {
+                    await _loadAll();
+                  }
+                },
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -2060,7 +1620,17 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 ),
               ),
               GestureDetector(
-                onTap: () => _openSmartPlanModal(MealSlot.morning, kcalGoal),
+                onTap: () async {
+                  await showSmartMealPickerModal(
+                    context,
+                    repo: _repo,
+                    entryDate: _dateKey,
+                    effectiveCalorieGoal: kcalGoal,
+                    initialSlot: MealSlot.morning,
+                    onChanged: _loadAll,
+                  );
+                  await _loadAll();
+                },
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

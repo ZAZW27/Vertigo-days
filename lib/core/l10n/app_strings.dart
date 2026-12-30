@@ -32,9 +32,19 @@ abstract final class S {
 
   // Dates
   static String get today => _id ? 'Hari ini,' : 'Today,';
+  static String get todayPrefix => _id ? 'Hari ini' : 'Today';
+  static String get planPrefix => _id ? 'Rencana' : 'Plan';
   static String get yesterday => _id ? 'Kemarin,' : 'Yesterday,';
   static String get tomorrow => _id ? 'Besok,' : 'Tomorrow,';
   static String get backToToday => _id ? 'Hari ini' : 'Today';
+  static String get noPlanForThisDay =>
+      _id ? 'Belum ada rencana untuk hari ini' : 'No plan for this day';
+  static String get edit => _id ? 'Ubah' : 'Edit';
+  static String get done => _id ? 'Selesai' : 'Done';
+  static String get openTodayPlan =>
+      _id ? 'Buka rencana hari ini' : "Open today's plan";
+  static String allFoodsCount(int count) =>
+      _id ? 'Semua makanan ($count)' : 'All foods ($count)';
 
   static String weekdayShort(int weekday) {
     if (_id) {
