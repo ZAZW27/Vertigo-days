@@ -841,10 +841,8 @@ class _DiaryScreenState extends State<DiaryScreen>
         ),
     ];
 
-    return Stack(
+    return Column(
       children: [
-        Column(
-          children: [
         Expanded(
           child: NotificationListener<ScrollEndNotification>(
             onNotification: _handleHeaderScrollEnd,
@@ -996,11 +994,6 @@ class _DiaryScreenState extends State<DiaryScreen>
               ],
             ),
           ),
-        if (_suggestions.isNotEmpty) _buildSuggestionsBar(),
-        if (_suggestions.isEmpty) _buildRecentChips(),
-        _buildChatInputBar(),
-          ],
-        ),
         if (!keyboardOpen)
           Align(
             alignment: Alignment.centerRight,
@@ -1008,39 +1001,34 @@ class _DiaryScreenState extends State<DiaryScreen>
               key: const ValueKey('today_plan_pen_tab'),
               behavior: HitTestBehavior.opaque,
               onTap: _openTodayPlanPanel,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: SizedBox(
+                width: 44,
+                height: 44,
                 child: Align(
                   alignment: Alignment.centerRight,
-                  widthFactor: 1.0,
-                  heightFactor: 1.0,
                   child: Container(
-                    width: 44,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: RemahColors.accent,
-                      borderRadius: const BorderRadius.horizontal(
-                        left: Radius.circular(18),
+                    width: 28,
+                    height: 36,
+                    decoration: const BoxDecoration(
+                      color: RemahColors.surface,
+                      borderRadius: BorderRadius.horizontal(
+                        left: Radius.circular(14),
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.16),
-                          blurRadius: 8,
-                          offset: const Offset(-2, 2),
-                        ),
-                      ],
                     ),
                     alignment: Alignment.center,
                     child: const Icon(
                       Icons.edit_rounded,
-                      size: 20,
-                      color: RemahColors.text,
+                      size: 16,
+                      color: RemahColors.onSurface,
                     ),
                   ),
                 ),
               ),
             ),
           ),
+        if (_suggestions.isNotEmpty) _buildSuggestionsBar(),
+        if (_suggestions.isEmpty) _buildRecentChips(),
+        _buildChatInputBar(),
       ],
     );
   }
