@@ -925,9 +925,11 @@ class _DiaryScreenState extends State<DiaryScreen>
     return Column(
       children: [
         Expanded(
-          child: NotificationListener<ScrollEndNotification>(
-            onNotification: _handleHeaderScrollEnd,
-            child: CustomScrollView(
+          child: Stack(
+            children: [
+              NotificationListener<ScrollEndNotification>(
+                onNotification: _handleHeaderScrollEnd,
+                child: CustomScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -1007,6 +1009,41 @@ class _DiaryScreenState extends State<DiaryScreen>
               ],
             ),
           ),
+              if (!keyboardOpen)
+                Positioned(
+                  right: 0,
+                  bottom: 8,
+                  child: GestureDetector(
+                    key: const ValueKey('today_plan_pen_tab'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _openTodayPlanPanel,
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Container(
+                          width: 28,
+                          height: 36,
+                          decoration: const BoxDecoration(
+                            color: RemahColors.surface,
+                            borderRadius: BorderRadius.horizontal(
+                              left: Radius.circular(14),
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.edit_rounded,
+                            size: 16,
+                            color: RemahColors.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
         if (_lookingUpOnline || _statusBanner != null)
           Container(
@@ -1073,38 +1110,6 @@ class _DiaryScreenState extends State<DiaryScreen>
                     ),
                   ),
               ],
-            ),
-          ),
-        if (!keyboardOpen)
-          Align(
-            alignment: Alignment.centerRight,
-            child: GestureDetector(
-              key: const ValueKey('today_plan_pen_tab'),
-              behavior: HitTestBehavior.opaque,
-              onTap: _openTodayPlanPanel,
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    width: 28,
-                    height: 36,
-                    decoration: const BoxDecoration(
-                      color: RemahColors.surface,
-                      borderRadius: BorderRadius.horizontal(
-                        left: Radius.circular(14),
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Icon(
-                      Icons.edit_rounded,
-                      size: 16,
-                      color: RemahColors.onSurface,
-                    ),
-                  ),
-                ),
-              ),
             ),
           ),
         if (_suggestions.isNotEmpty) _buildSuggestionsBar(),

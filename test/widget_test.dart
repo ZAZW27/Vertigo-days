@@ -266,16 +266,16 @@ void main() {
       bodyWeightKg: 95,
     );
     expect(mixed.length, 4);
-    expect(mixed[0].exerciseName, 'Running (5 km)');
+    expect(mixed[0].exerciseName, 'Running');
     expect(mixed[0].category, 'cardio');
     expect(mixed[0].durationMinutes, 30);
-    expect(mixed[1].exerciseName, 'Push ups');
+    expect(mixed[1].exerciseName, 'Push up');
     expect(mixed[1].reps, 20);
     expect(mixed[1].sets, 10);
-    expect(mixed[2].exerciseName, 'Pull ups');
+    expect(mixed[2].exerciseName, 'Pull up');
     expect(mixed[2].reps, 20);
     expect(mixed[2].sets, 10);
-    expect(mixed[3].exerciseName, 'Laterals');
+    expect(mixed[3].exerciseName, 'Lateral raises');
     expect(mixed[3].reps, 20);
     expect(mixed[3].sets, 10);
 
@@ -300,7 +300,7 @@ void main() {
     );
     final cycle35 = ExerciseParser.parse('cycling 35km', bodyWeightKg: 70);
     expect(cycle35.length, 1);
-    expect(cycle35.first.exerciseName, 'Cycling (35 km)');
+    expect(cycle35.first.exerciseName, 'Cycling');
     expect(cycle35.first.distanceKm, 35);
     expect(cycle35.first.speedKmh, 20.0);
     expect(cycle35.first.durationMinutes, closeTo(105.0, 0.1)); // 35 / 20 * 60
@@ -316,6 +316,38 @@ void main() {
     );
     expect(fasterCycle.durationMinutes, closeTo(84.0, 0.1));
     expect(fasterCycle.estimatedKcal, (7.5 * 70 * (35 / 25)).roundToDouble());
+
+    // Indonesian & English natural exercise sentences return clean canonical names
+    // without leftover filler words, while keeping unknown exercise names minus filler.
+    final idSentence = ExerciseParser.parse(
+      'aku lari sebanyak 10 km hari ini, dan melakukan sit up sebanyak 12x4, serta push ups sebanyak 16x5',
+      bodyWeightKg: 70,
+    );
+    expect(idSentence.length, 3);
+    expect(idSentence[0].exerciseName, 'Running');
+    expect(idSentence[0].distanceKm, 10);
+    expect(idSentence[1].exerciseName, 'Sit up');
+    expect(idSentence[1].reps, 12);
+    expect(idSentence[1].sets, 4);
+    expect(idSentence[2].exerciseName, 'Push up');
+    expect(idSentence[2].reps, 16);
+    expect(idSentence[2].sets, 5);
+
+    final enSentence = ExerciseParser.parse(
+      'I did running 10 km today, then also did sit ups 12x4 and push ups 16x5',
+      bodyWeightKg: 70,
+    );
+    expect(enSentence.length, 3);
+    expect(enSentence[0].exerciseName, 'Running');
+    expect(enSentence[1].exerciseName, 'Sit up');
+    expect(enSentence[2].exerciseName, 'Push up');
+
+    final unknownEx = ExerciseParser.parse(
+      'aku melakukan kettlebell swing sebanyak 15x3 hari ini',
+      bodyWeightKg: 70,
+    );
+    expect(unknownEx.length, 1);
+    expect(unknownEx.first.exerciseName, 'Kettlebell swing');
 
     // Food names with exercise words are NOT forced into exercise
     expect(

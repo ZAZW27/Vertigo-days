@@ -55,7 +55,7 @@ class ParsedExerciseItem {
 
 abstract final class ExerciseParser {
   static final RegExp _splitRegex = RegExp(
-    r'\s*(?:(?<!\d),|,(?!\d)|\+|&|\band\b|\bdan\b)\s*',
+    r'\s*(?:(?<!\d),|,(?!\d)|\+|&|\band\b|\bdan\b|\bserta\b|\bthen\b)\s*',
     caseSensitive: false,
   );
 
@@ -208,6 +208,108 @@ abstract final class ExerciseParser {
     caseSensitive: false,
   );
 
+  static const Map<String, String> _canonicalNames = {
+    'running': 'Running',
+    'run': 'Running',
+    'ran': 'Running',
+    'lari': 'Running',
+    'jogging': 'Jogging',
+    'jogged': 'Jogging',
+    'jog': 'Jogging',
+    'walking': 'Walking',
+    'walked': 'Walking',
+    'walk': 'Walking',
+    'jalan kaki': 'Walking',
+    'jalan': 'Walking',
+    'cycling': 'Cycling',
+    'cycled': 'Cycling',
+    'biked': 'Cycling',
+    'bike': 'Cycling',
+    'bersepeda': 'Cycling',
+    'sepeda': 'Cycling',
+    'swimming': 'Swimming',
+    'swam': 'Swimming',
+    'swim': 'Swimming',
+    'berenang': 'Swimming',
+    'renang': 'Swimming',
+    'stretching': 'Stretching',
+    'stretch': 'Stretching',
+    'peregangan': 'Stretching',
+    'yoga': 'Yoga',
+    'hiit': 'HIIT',
+    'jump rope': 'Jump rope',
+    'skipping': 'Jump rope',
+    'badminton': 'Badminton',
+    'bulutangkis': 'Badminton',
+    'futsal': 'Futsal',
+    'football': 'Football',
+    'soccer': 'Football',
+    'basketball': 'Basketball',
+    'basket': 'Basketball',
+    'push ups': 'Push up',
+    'push up': 'Push up',
+    'pushups': 'Push up',
+    'pushup': 'Push up',
+    'pull ups': 'Pull up',
+    'pull up': 'Pull up',
+    'pullups': 'Pull up',
+    'pullup': 'Pull up',
+    'chin ups': 'Chin up',
+    'chin up': 'Chin up',
+    'chinups': 'Chin up',
+    'lateral raises': 'Lateral raises',
+    'lateral raise': 'Lateral raises',
+    'laterals': 'Lateral raises',
+    'shoulder press': 'Shoulder press',
+    'overhead press': 'Overhead press',
+    'dips': 'Dips',
+    'lunges': 'Lunges',
+    'sit ups': 'Sit up',
+    'sit up': 'Sit up',
+    'situps': 'Sit up',
+    'crunches': 'Crunches',
+    'plank': 'Plank',
+    'squats': 'Squat',
+    'squat': 'Squat',
+    'deadlift': 'Deadlift',
+    'deadlifts': 'Deadlift',
+    'bench press': 'Bench press',
+    'rows': 'Row',
+    'row': 'Row',
+    'bicep curls': 'Bicep curls',
+    'bicep curl': 'Bicep curls',
+    'tricep': 'Tricep',
+    'curls': 'Curls',
+    'curl': 'Curls',
+    'dumbbell': 'Dumbbell',
+    'barbell': 'Barbell',
+    'weightlifting': 'Weightlifting',
+    'gym': 'Gym',
+    'workout': 'Workout',
+    'latihan': 'Workout',
+    'cardio': 'Cardio',
+    'kardio': 'Cardio',
+    'exercise': 'Exercise',
+    'olahraga': 'Exercise',
+    'treadmill': 'Treadmill',
+    'elliptical': 'Elliptical',
+    'rowing': 'Rowing',
+    'hiking': 'Hiking',
+    'hike': 'Hiking',
+    'sprint': 'Sprint',
+    'sprinting': 'Sprint',
+    'boxing': 'Boxing',
+    'muay thai': 'Muay Thai',
+    'pilates': 'Pilates',
+    'zumba': 'Zumba',
+    'aerobics': 'Aerobics',
+    'calisthenics': 'Calisthenics',
+    'burpees': 'Burpees',
+    'jumping jacks': 'Jumping jacks',
+    'stairs': 'Stairs',
+    'stairmaster': 'Stairmaster',
+  };
+
   /// Precompiled whole-word MET matchers sorted longest-key-first so
   /// "crunches" never matches "run" and "rowing" never matches "row".
   static final List<({String key, double met, RegExp regex})> _metMatchers = () {
@@ -320,11 +422,8 @@ abstract final class ExerciseParser {
     final minutes = hours * 60.0;
     final met = metOverride ?? _lookupMet(activityName, fallback: 7.0);
     final kcal = (met * safeKg * hours).roundToDouble();
-    final distLabel = distanceKm == distanceKm.roundToDouble()
-        ? '${distanceKm.round()} km'
-        : '${distanceKm.toStringAsFixed(1)} km';
     return ParsedExerciseItem(
-      exerciseName: '$activityName ($distLabel)',
+      exerciseName: activityName,
       category: 'cardio',
       durationMinutes: minutes,
       metValue: met,
@@ -533,12 +632,9 @@ abstract final class ExerciseParser {
         final minutes = hours * 60.0;
         final met = _lookupMet(displayActivity, fallback: 7.0);
         final kcal = (met * bodyKg * hours).roundToDouble();
-        final distLabel = km == km.roundToDouble()
-            ? '${km.round()} km'
-            : '${km.toStringAsFixed(1)} km';
 
         return ParsedExerciseItem(
-          exerciseName: '$displayActivity ($distLabel)',
+          exerciseName: displayActivity,
           category: 'cardio',
           durationMinutes: minutes,
           metValue: met,
@@ -597,18 +693,26 @@ abstract final class ExerciseParser {
   }
 
   static String _cleanName(String raw, {required String fallback}) {
+    final lower = raw.toLowerCase();
+    for (final m in _metMatchers) {
+      if (m.regex.hasMatch(lower)) {
+        return _canonicalNames[m.key] ?? fallback;
+      }
+    }
     final cleaned = raw
         .replaceAll(
           RegExp(
             r'\b(in\s+the\s+morning|in\s+the\s+afternoon|in\s+the\s+evening|at\s+night|'
             r'this\s+morning|this\s+afternoon|this\s+evening|tonight|today|yesterday|'
-            r'tadi\s+pagi|tadi\s+siang|tadi\s+sore|tadi\s+malam|tadi|'
-            r'another|also|then|did|more|some|lagi|baru\s+aja|aku|saya|'
+            r'tadi\s+pagi|tadi\s+siang|tadi\s+sore|tadi\s+malam|hari\s+ini|tadi|'
+            r'i\s+did|melakukan|sebanyak|serta|dan|and|'
+            r'another|also|then|did|more|some|lagi|baru\s+aja|aku|saya|gue|gw|i|'
             r'of|for|with|dengan|selama)\b',
             caseSensitive: false,
           ),
           ' ',
         )
+        .replaceAll(RegExp(r'[,.;:!?]+'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (cleaned.isEmpty) return fallback;
