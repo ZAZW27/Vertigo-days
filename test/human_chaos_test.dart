@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -2258,6 +2259,365 @@ void main() {
       final panelBox = tester.getRect(panelCardFinder);
       expect(panelBox.width, lessThanOrEqualTo(300.0));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'Checked plan meals & exercises appear in Diary as "From plan · ..." without double counting and Delete unchecks them',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async => tester.runAsync(db.close));
+      final repo = VertigoRepository(db);
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final todayKey = DateFormat('yyyy-MM-dd').format(today);
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        // Add 2 items in Morning plan: 1 checked (200 kcal), 1 unchecked (350 kcal)
+        await repo.addPlannedMealItems(
+          entryDate: todayKey,
+          slot: 'Morning',
+          items: const [
+            PendingFoodDraft(
+              name: 'Checked Plan Oats',
+              grams: 100,
+              kcal: 200,
+              carbs: 30,
+              protein: 10,
+              fat: 4,
+            ),
+            PendingFoodDraft(
+              name: 'Unchecked Plan Toast',
+              grams: 80,
+              kcal: 350,
+              carbs: 50,
+              protein: 8,
+              fat: 12,
+            ),
+          ],
+        );
+        final planned = await repo.getPlannedEntriesForDate(todayKey);
+        final oats = planned.single.items
+            .firstWhere((i) => i.name == 'Checked Plan Oats');
+        await repo.togglePlannedMealItemCompleted(item: oats, completed: true);
+
+        // Add 1 checked planned exercise (180 kcal) + 1 unchecked (120 kcal)
+        await repo.addPlannedExercises(
+          entryDate: todayKey,
+          items: const [
+            ParsedExerciseItem(
+              exerciseName: 'Checked Plan Jogging',
+              category: 'cardio',
+              durationMinutes: 20,
+              metValue: 7.0,
+              estimatedKcal: 180,
+            ),
+            ParsedExerciseItem(
+              exerciseName: 'Unchecked Plan Stretch',
+              category: 'cardio',
+              durationMinutes: 15,
+              metValue: 3.0,
+              estimatedKcal: 120,
+            ),
+          ],
+        );
+        final exs = await repo.getPlannedExercisesForDate(todayKey);
+        await repo.togglePlannedExerciseCompleted(
+          exs.firstWhere((e) => e.exerciseName == 'Checked Plan Jogging').id,
+          true,
+        );
+
+        // Single source of truth: no duplicate non-planned entries, summary/wheel count once
+        expect(await repo.getEntriesForDate(todayKey), isEmpty);
+        final summary = await repo.getDailyTotalsRange(todayKey, todayKey);
+        expect(summary.single.kcal, closeTo(200.0, 0.01));
+        final labels = await repo.getDailySummaryLabels(calorieGoal: 2000);
+        expect(labels[todayKey], '200 kcal');
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(
+              key: const ValueKey('checked_plan_diary'),
+              db: db,
+              initialDate: today,
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      // Partly checked meal shows ONLY the checked item, labeled "From plan · Morning"
+      expect(find.text('From plan · Morning'), findsOneWidget);
+      expect(find.text('Checked Plan Oats'), findsOneWidget);
+      expect(find.text('Unchecked Plan Toast'), findsNothing);
+
+      // Checked exercise appears labeled "From plan · Exercise", unchecked does not
+      expect(find.text('From plan · Exercise'), findsOneWidget);
+      expect(find.text('Checked Plan Jogging'), findsOneWidget);
+      expect(find.text('Unchecked Plan Stretch'), findsNothing);
+
+      // Calories card counts exactly once: Food=200, Exercise=180, Remaining=1,980
+      expect(find.text('200'), findsOneWidget);
+      expect(find.text('180'), findsOneWidget);
+      expect(find.text('1,980'), findsOneWidget);
+
+      // Tap Delete on "From plan · Morning" -> unchecks it (removes card, keeps item in plan)
+      final deleteButtons = find.text('Delete');
+      expect(deleteButtons, findsNWidgets(2));
+      await tester.ensureVisible(deleteButtons.first);
+      await tester.tap(deleteButtons.first);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('From plan · Morning'), findsNothing);
+      expect(find.text('Checked Plan Oats'), findsNothing);
+
+      // Tap Delete on "From plan · Exercise" -> unchecks exercise (removes card, keeps in plan)
+      await tester.ensureVisible(find.text('Delete').first);
+      await tester.tap(find.text('Delete').first);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('From plan · Exercise'), findsNothing);
+      expect(find.text('Checked Plan Jogging'), findsNothing);
+
+      // Verify items still exist in the plan (just unchecked) and totals are 0
+      await tester.runAsync(() async {
+        final planned = await repo.getPlannedEntriesForDate(todayKey);
+        expect(planned.single.items.length, 2);
+        expect(
+          planned.single.items.every((i) => i.itemStatus == 'planned'),
+          isTrue,
+        );
+        final exs = await repo.getPlannedExercisesForDate(todayKey);
+        expect(exs.length, 2);
+        expect(exs.every((e) => !e.isCompleted), isTrue);
+      });
+    });
+
+    testWidgets(
+        'auto_generated flag persists across app restart and resets when the day plan becomes empty',
+        (tester) async {
+      final tmpDir = Directory.systemTemp.createTempSync('vertigo_restart_');
+      addTearDown(() {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      });
+      final dbFile = File('${tmpDir.path}/vertigo_test.sqlite');
+      final now = DateTime.now();
+      final tomorrow =
+          DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+      final tmrwKey = DateFormat('yyyy-MM-dd').format(tomorrow);
+
+      // Session 1: open DB, generate a plan & mark auto_generated = true, then close DB
+      await tester.runAsync(() async {
+        final db1 = AppDatabase(NativeDatabase(dbFile));
+        await seedStarterFoodsIfEmpty(db1);
+        final repo1 = VertigoRepository(db1);
+        final foods = await repo1.getAllFoods();
+        await repo1.addPlannedMealItems(
+          entryDate: tmrwKey,
+          slot: 'Morning',
+          items: [PendingFoodDraft.fromFood(foods.first, grams: 120)],
+        );
+        await repo1.setDayAutoGenerated(tmrwKey, true);
+        expect((await repo1.getDayTarget(tmrwKey)).autoGenerated, isTrue);
+        await db1.close();
+      });
+
+      // Session 2 (simulated app restart): reopen a fresh AppDatabase on the same file
+      final db2 = AppDatabase(NativeDatabase(dbFile));
+      addTearDown(() async => tester.runAsync(db2.close));
+      final repo2 = VertigoRepository(db2);
+
+      final persisted = await tester.runAsync(() => repo2.getDayTarget(tmrwKey));
+      expect(persisted!.autoGenerated, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: SingleChildScrollView(
+              child: DayPlanCard(
+                repo: repo2,
+                date: tomorrow,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Plan already generated'), findsOneWidget);
+      expect(find.text('Generate again'), findsOneWidget);
+      expect(find.text('Auto Day'), findsNothing);
+
+      // Delete the only planned item -> plan is now completely empty -> auto_generated resets!
+      await tester.runAsync(() async {
+        final planned = await repo2.getPlannedEntriesForDate(tmrwKey);
+        for (final p in planned) {
+          for (final it in p.items) {
+            await repo2.deletePlannedItem(it.id);
+          }
+        }
+        final afterEmpty = await repo2.getDayTarget(tmrwKey);
+        expect(afterEmpty.autoGenerated, isFalse);
+      });
+    });
+
+    testWidgets(
+        'Generate again asks first, replaces only unchecked items while keeping checked ones, and opens Today panel once',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async => tester.runAsync(db.close));
+      final repo = VertigoRepository(db);
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final todayKey = DateFormat('yyyy-MM-dd').format(today);
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        await repo.addPlannedMealItems(
+          entryDate: todayKey,
+          slot: 'Morning',
+          items: const [
+            PendingFoodDraft(
+              name: 'Keep Checked Oats',
+              grams: 100,
+              kcal: 210,
+              carbs: 32,
+              protein: 9,
+              fat: 4,
+            ),
+            PendingFoodDraft(
+              name: 'Drop Unchecked Pastry',
+              grams: 80,
+              kcal: 320,
+              carbs: 40,
+              protein: 5,
+              fat: 15,
+            ),
+          ],
+        );
+        final planned = await repo.getPlannedEntriesForDate(todayKey);
+        final oats = planned.single.items
+            .firstWhere((i) => i.name == 'Keep Checked Oats');
+        await repo.togglePlannedMealItemCompleted(item: oats, completed: true);
+
+        await repo.addPlannedExercises(
+          entryDate: todayKey,
+          items: const [
+            ParsedExerciseItem(
+              exerciseName: 'Keep Checked Swim',
+              category: 'cardio',
+              durationMinutes: 25,
+              metValue: 8.0,
+              estimatedKcal: 230,
+            ),
+            ParsedExerciseItem(
+              exerciseName: 'Drop Unchecked Walk',
+              category: 'cardio',
+              durationMinutes: 15,
+              metValue: 3.5,
+              estimatedKcal: 65,
+            ),
+          ],
+        );
+        final exs = await repo.getPlannedExercisesForDate(todayKey);
+        await repo.togglePlannedExerciseCompleted(
+          exs.firstWhere((e) => e.exerciseName == 'Keep Checked Swim').id,
+          true,
+        );
+        await repo.setDayAutoGenerated(todayKey, true);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(
+              key: const ValueKey('regen_today_diary'),
+              db: db,
+              initialDate: today,
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      // Open Today slide-in panel -> shows "Plan already generated" + "Generate again"
+      await tester.tap(find.byKey(const ValueKey('today_plan_pen_tab')));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Plan already generated'), findsOneWidget);
+      expect(find.text('Generate again'), findsOneWidget);
+
+      // Tap "Generate again" -> confirmation dialog appears; Cancel does nothing
+      await tester.tap(find.text('Generate again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Generate plan again?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Drop Unchecked Pastry'), findsOneWidget);
+
+      // Tap "Generate again" again -> Confirm -> Generate Day Plan
+      await tester.tap(find.text('Generate again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Generate again').last);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Generate Day Plan'));
+      await tester.tap(find.text('Generate Day Plan'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pumpAndSettle();
+
+      // Only 1 Today panel is open (never 2!)
+      expect(find.byKey(const ValueKey('today_plan_panel_card')), findsOneWidget);
+
+      // Verify in DB: checked meal & checked exercise are KEPT, unchecked ones were REPLACED
+      await tester.runAsync(() async {
+        final planned = await repo.getPlannedEntriesForDate(todayKey);
+        final allMealNames = planned
+            .expand((e) => e.items)
+            .map((i) => i.name)
+            .toList();
+        expect(allMealNames, contains('Keep Checked Oats'));
+        expect(allMealNames, isNot(contains('Drop Unchecked Pastry')));
+
+        final exs = await repo.getPlannedExercisesForDate(todayKey);
+        final exNames = exs.map((e) => e.exerciseName).toList();
+        expect(exNames, contains('Keep Checked Swim'));
+        expect(exNames, isNot(contains('Drop Unchecked Walk')));
+        expect((await repo.getDayTarget(todayKey)).autoGenerated, isTrue);
+      });
     });
   });
 }

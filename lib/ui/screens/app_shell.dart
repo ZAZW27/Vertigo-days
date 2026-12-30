@@ -22,6 +22,9 @@ class _AppShellState extends State<AppShell> {
   RemahTab _activeTab = RemahTab.diary;
   int _tabDirection = 1;
   DateTime? _diaryInitialDate;
+  bool _diaryOpenTodayPanel = false;
+  bool _diaryScrollToPlanCard = false;
+  int _diaryJumpNonce = 0;
 
   void _selectTab(RemahTab tab) {
     if (tab == _activeTab) return;
@@ -29,14 +32,23 @@ class _AppShellState extends State<AppShell> {
       _tabDirection = tab.index > _activeTab.index ? 1 : -1;
       if (tab == RemahTab.diary) {
         _diaryInitialDate = null;
+        _diaryOpenTodayPanel = false;
+        _diaryScrollToPlanCard = false;
       }
       _activeTab = tab;
     });
   }
 
-  void _jumpToDiaryDate(DateTime date) {
+  void _jumpToDiaryDate(
+    DateTime date, {
+    bool openTodayPanel = false,
+    bool scrollToPlanCard = false,
+  }) {
     setState(() {
       _diaryInitialDate = date;
+      _diaryOpenTodayPanel = openTodayPanel;
+      _diaryScrollToPlanCard = scrollToPlanCard;
+      _diaryJumpNonce++;
       _tabDirection = -1;
       _activeTab = RemahTab.diary;
     });
@@ -45,9 +57,13 @@ class _AppShellState extends State<AppShell> {
   Widget _buildActiveScreen() {
     return switch (_activeTab) {
       RemahTab.diary => DiaryScreen(
-          key: ValueKey('diary-${_diaryInitialDate?.toIso8601String() ?? "default"}'),
+          key: ValueKey(
+            'diary-${_diaryInitialDate?.toIso8601String() ?? "default"}-$_diaryJumpNonce',
+          ),
           db: widget.db,
           initialDate: _diaryInitialDate,
+          openTodayPanelOnInit: _diaryOpenTodayPanel,
+          scrollToPlanCardOnInit: _diaryScrollToPlanCard,
         ),
       RemahTab.foods => FoodsScreen(db: widget.db),
       RemahTab.weight => WeightScreen(db: widget.db),

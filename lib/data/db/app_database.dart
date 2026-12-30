@@ -212,9 +212,18 @@ class AppDatabase extends _$AppDatabase {
         custom_calorie_goal INTEGER,
         burn_exercise_goal INTEGER NOT NULL DEFAULT 0,
         budget_rp INTEGER,
-        region_tier TEXT NOT NULL DEFAULT 'standard'
+        region_tier TEXT NOT NULL DEFAULT 'standard',
+        auto_generated INTEGER NOT NULL DEFAULT 0
       );
     ''');
+    // Non-destructive upgrade for existing installations without auto_generated
+    final dtCols = await customSelect('PRAGMA table_info(day_targets)').get();
+    final hasAutoGen = dtCols.any((r) => r.read<String>('name') == 'auto_generated');
+    if (!hasAutoGen) {
+      await customStatement(
+        'ALTER TABLE day_targets ADD COLUMN auto_generated INTEGER NOT NULL DEFAULT 0',
+      );
+    }
     await customStatement('''
       CREATE TABLE IF NOT EXISTS food_prices (
         food_id INTEGER PRIMARY KEY NOT NULL,

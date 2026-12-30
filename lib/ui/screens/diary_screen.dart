@@ -22,10 +22,18 @@ import 'package:remah/ui/widgets/remah_date_wheel.dart';
 import 'package:remah/ui/widgets/smart_meal_picker_modal.dart';
 
 class DiaryScreen extends StatefulWidget {
-  const DiaryScreen({super.key, required this.db, this.initialDate});
+  const DiaryScreen({
+    super.key,
+    required this.db,
+    this.initialDate,
+    this.openTodayPanelOnInit = false,
+    this.scrollToPlanCardOnInit = false,
+  });
 
   final AppDatabase db;
   final DateTime? initialDate;
+  final bool openTodayPanelOnInit;
+  final bool scrollToPlanCardOnInit;
 
   @override
   State<DiaryScreen> createState() => _DiaryScreenState();
@@ -58,6 +66,9 @@ class _DiaryScreenState extends State<DiaryScreen>
   Timer? _searchDebounce;
   bool _pastPlanUnlocked = false;
   bool _busyAction = false;
+  bool _todayPanelOpen = false;
+  bool _generatingPlan = false;
+  final GlobalKey _inlinePlanCardKey = GlobalKey();
   int _waterGlasses = 0;
 
   DateTime get _todayClean {
@@ -71,6 +82,8 @@ class _DiaryScreenState extends State<DiaryScreen>
   bool get _isPastDate => _selectedClean.isBefore(_todayClean);
 
   bool get _isFutureDate => _selectedClean.isAfter(_todayClean);
+
+  bool get _isTodayDate => !_isPastDate && !_isFutureDate;
   List<Food> _recentFoods = [];
   List<Favorite> _favorites = [];
   List<Food> _suggestions = [];
@@ -85,7 +98,40 @@ class _DiaryScreenState extends State<DiaryScreen>
     WidgetsBinding.instance.addObserver(this);
     _inputController.addListener(_onInputChanged);
     _aiStore.load();
-    _loadAll();
+    _loadAll().then((_) {
+      if (!mounted) return;
+      if (widget.openTodayPanelOnInit) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openTodayPlanPanel();
+        });
+      } else if (widget.scrollToPlanCardOnInit) {
+        _scrollToInlinePlanCard();
+      }
+    });
+  }
+
+  void _scrollToInlinePlanCard() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _inlinePlanCardKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          alignment: 0.08,
+        );
+      }
+    });
+  }
+
+  Future<void> _handlePlanGeneratedForSelectedDate() async {
+    await _loadAll();
+    if (!mounted) return;
+    if (_isTodayDate) {
+      await _openTodayPlanPanel();
+    } else {
+      _scrollToInlinePlanCard();
+    }
   }
 
   @override
@@ -803,6 +849,37 @@ class _DiaryScreenState extends State<DiaryScreen>
     }
   }
 
+  Future<void> _uncheckPlannedMealCard(List<EntryItem> checkedItems) async {
+    if (_busyAction || (_isPastDate && !_pastPlanUnlocked)) return;
+    _busyAction = true;
+    try {
+      for (final it in checkedItems) {
+        await _repo.togglePlannedMealItemCompleted(
+          item: it,
+          completed: false,
+        );
+      }
+      if (mounted) await _loadAll();
+    } finally {
+      _busyAction = false;
+    }
+  }
+
+  Future<void> _uncheckPlannedExercisesCard(
+    List<PlannedExerciseItem> items,
+  ) async {
+    if (_busyAction || (_isPastDate && !_pastPlanUnlocked)) return;
+    _busyAction = true;
+    try {
+      for (final ex in items) {
+        await _repo.togglePlannedExerciseCompleted(ex.id, false);
+      }
+      if (mounted) await _loadAll();
+    } finally {
+      _busyAction = false;
+    }
+  }
+
   Future<void> _toggleStarForItem(EntryItem item) async {
     if (_busyAction || item.foodId == null) return;
     _busyAction = true;
@@ -889,7 +966,48 @@ class _DiaryScreenState extends State<DiaryScreen>
     final waterGoal = settings?.waterGoalGlasses ?? 8;
     final totals = _totals;
     final showPlanSection = _isPastDate || _isFutureDate;
+    final pastPlanLocked = _isPastDate && !_pastPlanUnlocked;
     final keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 40;
+
+    // Checked planned meals & exercises appear as normal Diary cards using the
+    // plan rows as the single source of truth (no duplicate DB rows, counted once).
+    final checkedPlannedMeals = <DiaryEntryWithItems>[];
+    for (final pe in _plannedEntries) {
+      final checkedItems =
+          pe.items.where((i) => i.itemStatus == 'ready').toList();
+      if (checkedItems.isEmpty) continue;
+      final raw = pe.entry.rawText;
+      final slotName =
+          raw.startsWith('Plan · ') ? raw.substring('Plan · '.length) : raw;
+      checkedPlannedMeals.add(
+        DiaryEntryWithItems(
+          entry: pe.entry.copyWith(rawText: 'From plan · $slotName'),
+          items: checkedItems,
+        ),
+      );
+    }
+    final completedPlanExercises =
+        _plannedExercises.where((ex) => ex.isCompleted).toList();
+    final hasAnyDiaryCards = _entries.isNotEmpty ||
+        checkedPlannedMeals.isNotEmpty ||
+        completedPlanExercises.isNotEmpty;
+
+    final diaryCardWidgets = <Widget>[
+      ..._entries.map((e) => _buildEntryCard(e, kcalGoal)),
+      ...checkedPlannedMeals.map(
+        (pe) => _buildEntryCard(
+          pe,
+          kcalGoal,
+          isFromPlan: true,
+          planLocked: pastPlanLocked,
+        ),
+      ),
+      if (completedPlanExercises.isNotEmpty)
+        _buildPlannedExerciseDiaryCard(
+          completedPlanExercises,
+          locked: pastPlanLocked,
+        ),
+    ];
 
     final midItems = <Widget>[
       _buildCaloriesCard(totals, kcalGoal, baseGoal),
@@ -899,26 +1017,32 @@ class _DiaryScreenState extends State<DiaryScreen>
       _buildWaterCard(waterGoal),
       const SizedBox(height: 14),
       if (showPlanSection) ...[
-        DayPlanCard(
-          repo: _repo,
-          date: _selectedDate,
-          locked: _isPastDate && !_pastPlanUnlocked,
-          showLockButton: _isPastDate,
-          onToggleLock: () =>
-              setState(() => _pastPlanUnlocked = !_pastPlanUnlocked),
-          refreshToken: _planRefreshToken,
-          onChanged: _loadAll,
+        KeyedSubtree(
+          key: _inlinePlanCardKey,
+          child: DayPlanCard(
+            repo: _repo,
+            date: _selectedDate,
+            locked: pastPlanLocked,
+            showLockButton: _isPastDate,
+            onToggleLock: () =>
+                setState(() => _pastPlanUnlocked = !_pastPlanUnlocked),
+            refreshToken: _planRefreshToken,
+            onChanged: _loadAll,
+            onPlanGenerated: _scrollToInlinePlanCard,
+          ),
         ),
-        if (_entries.isNotEmpty || !_isFutureDate) const SizedBox(height: 12),
+        if (hasAnyDiaryCards || !_isFutureDate) const SizedBox(height: 12),
       ],
-      if (_entries.isEmpty && !_isFutureDate)
+      if (!hasAnyDiaryCards && !_isFutureDate)
         _buildEmptyDiaryState(kcalGoal, baseGoal)
       else
         ...List.generate(
-          _entries.length,
+          diaryCardWidgets.length,
           (i) => Padding(
-            padding: EdgeInsets.only(bottom: i < _entries.length - 1 ? 10 : 0),
-            child: _buildEntryCard(_entries[i], kcalGoal),
+            padding: EdgeInsets.only(
+              bottom: i < diaryCardWidgets.length - 1 ? 10 : 0,
+            ),
+            child: diaryCardWidgets[i],
           ),
         ),
     ];
@@ -1132,7 +1256,8 @@ class _DiaryScreenState extends State<DiaryScreen>
   }
 
   Future<void> _openTodayPlanPanel() async {
-    if (_busyAction) return;
+    if (_todayPanelOpen || _busyAction) return;
+    _todayPanelOpen = true;
     _busyAction = true;
     try {
       await showGeneralDialog<void>(
@@ -1213,6 +1338,7 @@ class _DiaryScreenState extends State<DiaryScreen>
         await _loadAll();
       }
     } finally {
+      _todayPanelOpen = false;
       _busyAction = false;
     }
   }
@@ -1444,7 +1570,12 @@ class _DiaryScreenState extends State<DiaryScreen>
     );
   }
 
-  Widget _buildEntryCard(DiaryEntryWithItems data, int kcalGoal) {
+  Widget _buildEntryCard(
+    DiaryEntryWithItems data,
+    int kcalGoal, {
+    bool isFromPlan = false,
+    bool planLocked = false,
+  }) {
     if (data.isExercise) {
       return _buildExerciseCard(data);
     }
@@ -1454,6 +1585,8 @@ class _DiaryScreenState extends State<DiaryScreen>
     final sugarText =
         data.totalSugar != null ? '${data.totalSugar!.toStringAsFixed(1)} g' : '-';
     final favIds = _favorites.map((f) => f.foodId).whereType<int>().toSet();
+    final editDisabled = isFromPlan && planLocked;
+    final controlOpacity = editDisabled ? 0.42 : 1.0;
 
     return RemahSurfaceCard(
       child: Column(
@@ -1494,10 +1627,12 @@ class _DiaryScreenState extends State<DiaryScreen>
                       Expanded(
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => _editDiaryEntryItems(
-                            data.items,
-                            initialIndex: itemIdx,
-                          ),
+                          onTap: editDisabled
+                              ? null
+                              : () => _editDiaryEntryItems(
+                                    data.items,
+                                    initialIndex: itemIdx,
+                                  ),
                           child: Text(
                             item.name,
                             style: RemahTypography.bodyStrong,
@@ -1506,10 +1641,12 @@ class _DiaryScreenState extends State<DiaryScreen>
                       ),
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => _editDiaryEntryItems(
-                          data.items,
-                          initialIndex: itemIdx,
-                        ),
+                        onTap: editDisabled
+                            ? null
+                            : () => _editDiaryEntryItems(
+                                  data.items,
+                                  initialIndex: itemIdx,
+                                ),
                         child: Text(
                           item.grams != null
                               ? (item.portionLabel != null &&
@@ -1621,17 +1758,117 @@ class _DiaryScreenState extends State<DiaryScreen>
               Text(timeStr, style: RemahTypography.caption),
               const Spacer(),
               if (data.items.isNotEmpty)
-                GestureDetector(
-                  onTap: () => _editDiaryEntryItems(data.items),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    child: Text('Edit', style: RemahTypography.caption),
+                Opacity(
+                  opacity: controlOpacity,
+                  child: GestureDetector(
+                    onTap: editDisabled
+                        ? null
+                        : () => _editDiaryEntryItems(data.items),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      child: Text('Edit', style: RemahTypography.caption),
+                    ),
                   ),
                 ),
-              GestureDetector(
-                onTap: () => _deleteEntry(data.entry.id),
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 8, top: 2, bottom: 2),
+              Opacity(
+                opacity: controlOpacity,
+                child: GestureDetector(
+                  onTap: editDisabled
+                      ? null
+                      : () => isFromPlan
+                          ? _uncheckPlannedMealCard(data.items)
+                          : _deleteEntry(data.entry.id),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8, top: 2, bottom: 2),
+                    child: Text(
+                      'Delete',
+                      style: RemahTypography.caption.copyWith(
+                        color: RemahColors.accent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlannedExerciseDiaryCard(
+    List<PlannedExerciseItem> exercises, {
+    bool locked = false,
+  }) {
+    final totalBurn = exercises
+        .fold(0.0, (sum, ex) => sum + ex.estimatedKcal)
+        .round();
+    final controlOpacity = locked ? 0.42 : 1.0;
+
+    return RemahSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'From plan · Exercise',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: RemahTypography.caption,
+                ),
+              ),
+              SizedBox(width: 6),
+              RemahNutrientChip(label: 'Estimate'),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...exercises.map((ex) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    ex.isStrength
+                        ? Icons.fitness_center_rounded
+                        : Icons.directions_run_rounded,
+                    size: 18,
+                    color: RemahColors.accent,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(ex.exerciseName, style: RemahTypography.bodyStrong),
+                        Text(ex.subtitle, style: RemahTypography.caption),
+                      ],
+                    ),
+                  ),
+                  RemahNutrientChip(
+                    label: '-${ex.estimatedKcal.round()} kcal',
+                    highlighted: true,
+                  ),
+                ],
+              ),
+            );
+          }),
+          const Divider(color: RemahColors.onSurface14),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                'Burned $totalBurn kcal',
+                style: RemahTypography.caption,
+              ),
+              const Spacer(),
+              Opacity(
+                opacity: controlOpacity,
+                child: GestureDetector(
+                  onTap: locked
+                      ? null
+                      : () => _uncheckPlannedExercisesCard(exercises),
                   child: Text(
                     'Delete',
                     style: RemahTypography.caption.copyWith(
@@ -1834,58 +2071,131 @@ class _DiaryScreenState extends State<DiaryScreen>
             spacing: 8,
             runSpacing: 8,
             alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              GestureDetector(
-                onTap: () async {
-                  final generated = await showAutoPlanConfigSheet(
-                    context,
-                    repo: _repo,
-                    entryDate: _dateKey,
-                    baseCalorieGoal: baseGoal,
-                  );
-                  if (generated == true) {
-                    await _loadAll();
-                  }
-                },
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: RemahColors.accent,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 13,
-                        color: RemahColors.text,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Auto-Plan Day',
-                        style: RemahTypography.caption.copyWith(
-                          color: RemahColors.text,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
+              if (_dayTarget?.autoGenerated == true) ...[
+                Text(
+                  'Plan already generated',
+                  style: RemahTypography.caption.copyWith(
+                    color: RemahColors.text64,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-              ),
+                GestureDetector(
+                  onTap: _generatingPlan
+                      ? null
+                      : () async {
+                          setState(() => _generatingPlan = true);
+                          try {
+                            final generated = await showAutoPlanConfigSheet(
+                              context,
+                              repo: _repo,
+                              entryDate: _dateKey,
+                              baseCalorieGoal: baseGoal,
+                              confirmIfAlreadyGenerated: true,
+                            );
+                            if (generated == true && mounted) {
+                              await _handlePlanGeneratedForSelectedDate();
+                            }
+                          } finally {
+                            if (mounted) {
+                              setState(() => _generatingPlan = false);
+                            }
+                          }
+                        },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: RemahColors.dayFill,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: RemahColors.accent),
+                    ),
+                    child: Text(
+                      'Generate again',
+                      style: RemahTypography.caption.copyWith(
+                        fontSize: 11.5,
+                        color: RemahColors.text,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ] else
+                GestureDetector(
+                  onTap: _generatingPlan
+                      ? null
+                      : () async {
+                          setState(() => _generatingPlan = true);
+                          try {
+                            final generated = await showAutoPlanConfigSheet(
+                              context,
+                              repo: _repo,
+                              entryDate: _dateKey,
+                              baseCalorieGoal: baseGoal,
+                            );
+                            if (generated == true && mounted) {
+                              await _handlePlanGeneratedForSelectedDate();
+                            }
+                          } finally {
+                            if (mounted) {
+                              setState(() => _generatingPlan = false);
+                            }
+                          }
+                        },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: RemahColors.accent,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 13,
+                          color: RemahColors.text,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Auto-Plan Day',
+                          style: RemahTypography.caption.copyWith(
+                            color: RemahColors.text,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               GestureDetector(
-                onTap: () async {
-                  await showSmartMealPickerModal(
-                    context,
-                    repo: _repo,
-                    entryDate: _dateKey,
-                    effectiveCalorieGoal: kcalGoal,
-                    initialSlot: MealSlot.morning,
-                    onChanged: _loadAll,
-                  );
-                  await _loadAll();
-                },
+                onTap: _generatingPlan
+                    ? null
+                    : () async {
+                        setState(() => _generatingPlan = true);
+                        try {
+                          final generated = await showSmartMealPickerModal(
+                            context,
+                            repo: _repo,
+                            entryDate: _dateKey,
+                            effectiveCalorieGoal: kcalGoal,
+                            initialSlot: MealSlot.morning,
+                            onChanged: _loadAll,
+                          );
+                          if (!mounted) return;
+                          if (generated) {
+                            await _handlePlanGeneratedForSelectedDate();
+                          } else {
+                            await _loadAll();
+                          }
+                        } finally {
+                          if (mounted) {
+                            setState(() => _generatingPlan = false);
+                          }
+                        }
+                      },
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
