@@ -275,104 +275,119 @@ class _DayPlanCardState extends State<DayPlanCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _titleText,
-                      style: RemahTypography.bodyStrong,
-                    ),
-                    Text(
-                      'Eaten ${realisedPlannedFoodKcal.round()} / ${totalPlannedFoodKcal.round()} kcal$costSummary$budgetSummary',
-                      style: RemahTypography.caption,
-                    ),
-                  ],
-                ),
-              ),
-              if (widget.showLockButton) ...[
-                GestureDetector(
-                  key: ValueKey('day_plan_lock_btn_$_cardDateKey'),
-                  onTap: widget.onToggleLock,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: locked
-                          ? RemahColors.onSurface14
-                          : RemahColors.accent,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      locked ? S.edit : S.done,
-                      style: RemahTypography.caption.copyWith(
-                        color: locked ? RemahColors.accent : RemahColors.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _titleText,
+                    style: RemahTypography.bodyStrong,
                   ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Opacity(
-                opacity: controlOpacity,
-                child: GestureDetector(
-                  onTap: locked
-                      ? null
-                      : () => _autoPlanEntireDayInDiary(baseGoal),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: RemahColors.accent,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 13,
-                          color: RemahColors.text,
+                  Text(
+                    'Eaten ${realisedPlannedFoodKcal.round()} / ${totalPlannedFoodKcal.round()} kcal$costSummary$budgetSummary',
+                    style: RemahTypography.caption,
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (widget.showLockButton)
+                    GestureDetector(
+                      key: ValueKey('day_plan_lock_btn_$_cardDateKey'),
+                      onTap: widget.onToggleLock,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Auto Day',
+                        decoration: BoxDecoration(
+                          color: locked
+                              ? RemahColors.onSurface14
+                              : RemahColors.accent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          locked ? S.edit : S.done,
                           style: RemahTypography.caption.copyWith(
-                            color: RemahColors.text,
+                            color:
+                                locked ? RemahColors.accent : RemahColors.text,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Opacity(
-                opacity: controlOpacity,
-                child: GestureDetector(
-                  onTap: locked
-                      ? null
-                      : () => _openSmartPlanModal(MealSlot.morning, kcalGoal),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: RemahColors.onSurface14,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      '+ Pick',
-                      style: RemahTypography.caption.copyWith(
-                        color: RemahColors.accent,
-                        fontWeight: FontWeight.w700,
+                  Opacity(
+                    opacity: controlOpacity,
+                    child: GestureDetector(
+                      onTap: locked
+                          ? null
+                          : () => _autoPlanEntireDayInDiary(baseGoal),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: RemahColors.accent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 13,
+                              color: RemahColors.text,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Auto Day',
+                              style: RemahTypography.caption.copyWith(
+                                color: RemahColors.text,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                  Opacity(
+                    opacity: controlOpacity,
+                    child: GestureDetector(
+                      onTap: locked
+                          ? null
+                          : () =>
+                              _openSmartPlanModal(MealSlot.morning, kcalGoal),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: RemahColors.onSurface14,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '+ Pick',
+                          style: RemahTypography.caption.copyWith(
+                            color: RemahColors.accent,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

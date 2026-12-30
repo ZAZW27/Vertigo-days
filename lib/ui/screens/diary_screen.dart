@@ -909,15 +909,16 @@ class _DiaryScreenState extends State<DiaryScreen>
           refreshToken: _planRefreshToken,
           onChanged: _loadAll,
         ),
-        const SizedBox(height: 12),
+        if (_entries.isNotEmpty || !_isFutureDate) const SizedBox(height: 12),
       ],
       if (_entries.isEmpty && !_isFutureDate)
         _buildEmptyDiaryState(kcalGoal, baseGoal)
       else
-        ..._entries.map(
-          (e) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: _buildEntryCard(e, kcalGoal),
+        ...List.generate(
+          _entries.length,
+          (i) => Padding(
+            padding: EdgeInsets.only(bottom: i < _entries.length - 1 ? 10 : 0),
+            child: _buildEntryCard(_entries[i], kcalGoal),
           ),
         ),
     ];
@@ -925,11 +926,23 @@ class _DiaryScreenState extends State<DiaryScreen>
     return Column(
       children: [
         Expanded(
-          child: Stack(
-            children: [
-              NotificationListener<ScrollEndNotification>(
-                onNotification: _handleHeaderScrollEnd,
-                child: CustomScrollView(
+          child: LayoutBuilder(
+            builder: (context, viewportConstraints) {
+              // Ensure short/empty days have just enough height to collapse the
+              // pinned date header into Row mode (maxScrollExtent >= snapRange),
+              // while long days have ONLY the 16 px bottom padding below the last card.
+              const verticalPadding = 20.0; // top 4 + bottom 16
+              final minBodyHeight = (viewportConstraints.maxHeight -
+                      RemahDateWheel.collapsedHeight -
+                      verticalPadding)
+                  .ceilToDouble()
+                  .clamp(0.0, double.infinity);
+
+              return Stack(
+                children: [
+                  NotificationListener<ScrollEndNotification>(
+                    onNotification: _handleHeaderScrollEnd,
+                    child: CustomScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -983,27 +996,17 @@ class _DiaryScreenState extends State<DiaryScreen>
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   sliver: SliverToBoxAdapter(
-                    child: RemahFadeSlideSwitcher(
-                      direction: _dateDirection,
-                      child: Column(
-                        key: ValueKey(_dateKey),
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: midItems,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: minBodyHeight),
+                      child: RemahFadeSlideSwitcher(
+                        direction: _dateDirection,
+                        child: Column(
+                          key: ValueKey(_dateKey),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: midItems,
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                // Guarantee days with few/no entries can still scroll smoothly
-                // all the way into Row mode without bouncing or jumping.
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: SizedBox.shrink(),
-                ),
-                const SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: RemahDateWheel.expandedHeight -
-                        RemahDateWheel.collapsedHeight +
-                        16,
                   ),
                 ),
               ],
@@ -1025,24 +1028,33 @@ class _DiaryScreenState extends State<DiaryScreen>
                         child: Container(
                           width: 28,
                           height: 36,
-                          decoration: const BoxDecoration(
-                            color: RemahColors.surface,
-                            borderRadius: BorderRadius.horizontal(
+                          decoration: BoxDecoration(
+                            color: RemahColors.accent,
+                            borderRadius: const BorderRadius.horizontal(
                               left: Radius.circular(14),
                             ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.22),
+                                blurRadius: 6,
+                                offset: const Offset(-2, 2),
+                              ),
+                            ],
                           ),
                           alignment: Alignment.center,
                           child: const Icon(
                             Icons.edit_rounded,
                             size: 16,
-                            color: RemahColors.onSurface,
+                            color: RemahColors.text,
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-            ],
+                ],
+              );
+            },
           ),
         ),
         if (_lookingUpOnline || _statusBanner != null)
@@ -1569,9 +1581,15 @@ class _DiaryScreenState extends State<DiaryScreen>
                 '${data.totalKcal.round()} kcal',
                 style: RemahTypography.bodyStrong,
               ),
-              Text(
-                'Fiber $fiberText · Sugar $sugarText',
-                style: RemahTypography.caption,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  'Fiber $fiberText · Sugar $sugarText',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: RemahTypography.caption,
+                ),
               ),
             ],
           ),

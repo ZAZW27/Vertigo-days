@@ -22,6 +22,7 @@ import 'package:remah/ui/screens/diary_screen.dart';
 import 'package:remah/ui/widgets/day_plan_card.dart';
 import 'package:remah/ui/widgets/exercise_picker_sheet.dart';
 import 'package:remah/ui/widgets/food_sheets.dart';
+import 'package:remah/ui/widgets/remah_cards.dart';
 import 'package:remah/ui/widgets/remah_date_wheel.dart';
 
 /// Human-style "imperfect actions" chaos & edge-case test suite:
@@ -1980,6 +1981,138 @@ void main() {
         ),
         throwsA(isA<FoodLookupException>()),
       );
+    });
+
+    testWidgets(
+        'Diary bottom spacing: ~16px below last card on long day, exact snapRange on empty day, and gold pen tab',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const snapRange =
+          RemahDateWheel.expandedHeight - RemahDateWheel.collapsedHeight;
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final todayKey = DateFormat('yyyy-MM-dd').format(today);
+
+      // 1. Empty day: maxScrollExtent equals snapRange (just enough to collapse header, no extra gap)
+      final emptyDb = AppDatabase(NativeDatabase.memory());
+      addTearDown(emptyDb.close);
+      await tester.runAsync(() => seedStarterFoodsIfEmpty(emptyDb));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(
+              key: const ValueKey('empty_day_diary'),
+              db: emptyDb,
+              initialDate: today,
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+
+      final emptyPos = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      expect(emptyPos.maxScrollExtent, closeTo(snapRange, 1.5));
+
+      // Verify gold pen tab with dark icon and subtle shadow
+      final penTab = find.byKey(const ValueKey('today_plan_pen_tab'));
+      expect(penTab, findsOneWidget);
+      final penContainer = tester.widget<Container>(
+        find.descendant(of: penTab, matching: find.byType(Container)),
+      );
+      final penDeco = penContainer.decoration as BoxDecoration;
+      expect(penDeco.color, RemahColors.accent);
+      expect(penDeco.boxShadow, isNotEmpty);
+
+      // 2. Long day: scrolled to bottom leaves only ~16px below the last entry card
+      final longDb = AppDatabase(NativeDatabase.memory());
+      addTearDown(longDb.close);
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(longDb);
+        final repo = VertigoRepository(longDb);
+        final foods = await repo.getAllFoods();
+        for (var i = 0; i < 6; i++) {
+          await repo.createFoodEntry(
+            entryDate: todayKey,
+            rawText: 'Meal entry #$i',
+            items: [PendingFoodDraft.fromFood(foods[i % foods.length], grams: 120)],
+          );
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(
+              key: const ValueKey('long_day_diary'),
+              db: longDb,
+              initialDate: today,
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      final scrollFinder = find.byType(CustomScrollView);
+      final scrollState = tester.state<ScrollableState>(
+        find.descendant(of: scrollFinder, matching: find.byType(Scrollable)).first,
+      );
+      scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      final viewportBottom = tester.getBottomLeft(scrollFinder).dy;
+      final lastCardBottom = tester.getBottomLeft(find.byType(RemahSurfaceCard).last).dy;
+      expect(viewportBottom - lastCardBottom, closeTo(16.0, 2.0));
+
+      // 3. Small screen (320x640) + 1.4x font + past day with plan card: zero overflow & reaches Row mode
+      tester.view.physicalSize = const Size(320, 640);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            textScaler: TextScaler.linear(1.4),
+          ),
+          child: MaterialApp(
+            theme: buildRemahTheme(),
+            home: Scaffold(
+              backgroundColor: RemahColors.bg,
+              body: DiaryScreen(
+                key: const ValueKey('small_past_diary'),
+                db: emptyDb,
+                initialDate: today.subtract(const Duration(days: 1)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      final smallPos = tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            ).first,
+          )
+          .position;
+      expect(smallPos.maxScrollExtent, greaterThanOrEqualTo(snapRange - 1.0));
+      expect(tester.takeException(), isNull);
     });
   });
 }
