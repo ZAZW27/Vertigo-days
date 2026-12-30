@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
+import 'package:remah/ui/widgets/food_sheets.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 
 class FoodDetailScreen extends StatefulWidget {
@@ -24,6 +25,8 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
   Food? _food;
   List<FoodPortion> _portions = [];
+  FoodPriceRange? _price;
+  PantryStockItem? _pantry;
   bool _isFavorite = false;
   bool _loading = true;
 
@@ -42,11 +45,15 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
       return;
     }
     final portions = await _repo.getPortions(food.id);
+    final price = await _repo.getFoodPrice(food.id);
+    final pantry = await _repo.getPantryForFood(food.id);
     final fav = await _repo.isFoodFavorited(food.id);
     if (!mounted) return;
     setState(() {
       _food = food;
       _portions = portions;
+      _price = price;
+      _pantry = pantry;
       _isFavorite = fav;
       _loading = false;
     });
@@ -211,6 +218,39 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
+                          'Price & Piece Stock (Rupiah)',
+                          style: RemahTypography.bodyStrong,
+                        ),
+                        const SizedBox(height: 8),
+                        _row(
+                          'Price range',
+                          _price != null
+                              ? (_price!.priceMinRp == _price!.priceMaxRp
+                                  ? 'Rp ${_price!.priceMinRp} / ${_price!.perGrams.round()} g'
+                                  : 'Rp ${_price!.priceMinRp} – ${_price!.priceMaxRp} / ${_price!.perGrams.round()} g')
+                              : '-',
+                        ),
+                        if (_pantry != null) ...[
+                          _row(
+                            'Pantry stock',
+                            '${_pantry!.piecesLeft == _pantry!.piecesLeft.roundToDouble() ? _pantry!.piecesLeft.round() : _pantry!.piecesLeft.toStringAsFixed(1)} / ${_pantry!.piecesTotal.round()} pcs left',
+                          ),
+                          _row(
+                            'Piece weight',
+                            '${_pantry!.gramsPerPiece.round()} g / pc',
+                          ),
+                          if (_pantry!.packPriceRp != null)
+                            _row('Pack price', 'Rp ${_pantry!.packPriceRp}'),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  RemahSurfaceCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
                           'Vitamins & Minerals (per 100 g)',
                           style: RemahTypography.bodyStrong,
                         ),
@@ -316,6 +356,24 @@ class _EditFoodSheetState extends State<_EditFoodSheet> {
   );
   late final TextEditingController _noteC =
       TextEditingController(text: widget.food.benefitNote ?? '');
+  final FoodPricingFormController _pricingC = FoodPricingFormController();
+
+  @override
+  void initState() {
+    super.initState();
+    _pricingC.prefillEstimated(foodName: widget.food.name);
+    _loadPriceMeta();
+  }
+
+  Future<void> _loadPriceMeta() async {
+    final portions = await widget.repo.getPortions(widget.food.id);
+    await _pricingC.loadExisting(
+      widget.repo,
+      widget.food.id,
+      fallbackPieceGrams: portions.isNotEmpty ? portions.first.grams : null,
+    );
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
@@ -327,6 +385,7 @@ class _EditFoodSheetState extends State<_EditFoodSheet> {
     _fiberC.dispose();
     _sugarC.dispose();
     _noteC.dispose();
+    _pricingC.dispose();
     super.dispose();
   }
 
@@ -406,14 +465,17 @@ class _EditFoodSheetState extends State<_EditFoodSheet> {
             ),
             const SizedBox(height: 8),
             _field('Benefit note', _noteC, isText: true),
+            const SizedBox(height: 10),
+            FoodPricingSection(controller: _pricingC),
             const SizedBox(height: 16),
             RemahPrimaryButton(
               label: 'Save changes',
               onPressed: () async {
                 if (_nameC.text.trim().isEmpty) return;
+                final updatedName = _nameC.text.trim();
                 await widget.repo.saveCustomFood(
                   existingId: widget.food.id,
-                  name: _nameC.text.trim(),
+                  name: updatedName,
                   kcalPer100g: _parseOpt(_kcalC),
                   carbsPer100g: _parseOpt(_carbsC),
                   proteinPer100g: _parseOpt(_proteinC),
@@ -422,6 +484,11 @@ class _EditFoodSheetState extends State<_EditFoodSheet> {
                   sugarPer100g: _parseOpt(_sugarC),
                   benefitNote:
                       _noteC.text.trim().isEmpty ? null : _noteC.text.trim(),
+                );
+                await _pricingC.persistForFood(
+                  repo: widget.repo,
+                  foodId: widget.food.id,
+                  foodName: updatedName,
                 );
                 if (context.mounted) Navigator.of(context).pop(true);
               },

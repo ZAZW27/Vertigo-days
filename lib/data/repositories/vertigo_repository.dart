@@ -88,6 +88,46 @@ class PantryStockItem {
           : null;
 }
 
+class PlannedExerciseItem {
+  const PlannedExerciseItem({
+    required this.id,
+    required this.entryDate,
+    required this.exerciseName,
+    required this.category,
+    this.durationMinutes,
+    required this.metValue,
+    required this.estimatedKcal,
+    this.weightKg,
+    this.sets,
+    this.reps,
+    this.isCompleted = false,
+  });
+
+  final int id;
+  final String entryDate;
+  final String exerciseName;
+  final String category;
+  final double? durationMinutes;
+  final double metValue;
+  final double estimatedKcal;
+  final double? weightKg;
+  final int? sets;
+  final int? reps;
+  final bool isCompleted;
+
+  bool get isStrength => category == 'strength';
+
+  String get subtitle {
+    if (isStrength) {
+      final wPart = (weightKg != null && weightKg! > 0)
+          ? '${weightKg!.toStringAsFixed(weightKg == weightKg!.roundToDouble() ? 0 : 1)} kg · '
+          : '';
+      return '$wPart${reps ?? 10} × ${sets ?? 3}';
+    }
+    return '${(durationMinutes ?? 20).round()} min';
+  }
+}
+
 class DiaryEntryWithItems {
   const DiaryEntryWithItems({
     required this.entry,
@@ -390,9 +430,57 @@ class VertigoRepository {
               ),
             );
       }
+      final defPrice = estimateDefaultPriceForFoodName(
+        foodId: id,
+        name: name,
+        portionGrams: defaultPortionGrams,
+      );
+      await db.customStatement(
+        '''
+        INSERT OR IGNORE INTO food_prices (food_id, price_min_rp, price_max_rp, per_grams)
+        VALUES (?, ?, ?, ?)
+        ''',
+        [
+          defPrice.foodId,
+          defPrice.priceMinRp,
+          defPrice.priceMaxRp,
+          defPrice.perGrams,
+        ],
+      );
     }
     await db.syncFoodFts(id);
     return id;
+  }
+
+  Future<void> upsertDefaultPortion(
+    int foodId, {
+    required String label,
+    required double grams,
+  }) async {
+    if (grams <= 0 || label.trim().isEmpty) return;
+    final existing = await (db.select(db.foodPortions)
+          ..where((t) => t.foodId.equals(foodId) & t.isDefault.equals(true))
+          ..limit(1))
+        .getSingleOrNull();
+    if (existing != null) {
+      await (db.update(db.foodPortions)
+            ..where((t) => t.id.equals(existing.id)))
+          .write(
+        FoodPortionsCompanion(
+          label: Value(label.trim()),
+          grams: Value(grams),
+        ),
+      );
+    } else {
+      await db.into(db.foodPortions).insert(
+            FoodPortionsCompanion.insert(
+              foodId: foodId,
+              label: label.trim(),
+              grams: grams,
+              isDefault: const Value(true),
+            ),
+          );
+    }
   }
 
   Future<void> resolvePendingEntryItem({
@@ -548,8 +636,7 @@ class VertigoRepository {
       '''
       SELECT COUNT(*) AS cnt
       FROM entry_items ei
-      INNER JOIN entries e ON e.id = ei.entry_id
-      WHERE ei.food_id = ? AND e.status != 'planned' AND ei.item_status = 'ready'
+      WHERE ei.food_id = ? AND ei.item_status = 'ready'
       ''',
       variables: [Variable.withInt(foodId)],
     ).get();
@@ -710,10 +797,10 @@ class VertigoRepository {
     final rows = await db.customSelect('''
       SELECT e.entry_date AS d,
              COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.kcal ELSE 0 END), 0) AS total_kcal,
-             COUNT(ei.id) AS item_count
+             SUM(CASE WHEN ei.item_status = 'ready' THEN 1 ELSE 0 END) AS ready_count
       FROM entries e
       LEFT JOIN entry_items ei ON ei.entry_id = e.id
-      WHERE e.entry_type = 'food' AND e.status != 'planned'
+      WHERE e.entry_type = 'food'
       GROUP BY e.entry_date
     ''').get();
 
@@ -721,14 +808,14 @@ class VertigoRepository {
     for (final row in rows) {
       final d = row.read<String>('d');
       final kcal = row.read<double>('total_kcal').round();
-      final count = row.read<int>('item_count');
+      final count = row.readNullable<int>('ready_count') ?? 0;
       if (count > 0) {
         final diff = calorieGoal - kcal;
         map[d] = diff >= 0 ? '$kcal kcal' : '$kcal kcal (+${-diff})';
       }
     }
 
-    // Also include dates that have Planned meals (when no ready logs exist yet)
+    // Also include dates that have Planned meals (when no realised food logs exist yet)
     final planRows = await db.customSelect('''
       SELECT e.entry_date AS d,
              COALESCE(SUM(ei.kcal), 0) AS plan_kcal,
@@ -746,6 +833,23 @@ class VertigoRepository {
         map[d] = 'Plan · $kcal kcal';
       }
     }
+
+    // Include dates that only have Planned Exercises so far
+    final exPlanRows = await db.customSelect('''
+      SELECT entry_date AS d,
+             COALESCE(SUM(estimated_kcal), 0) AS burn_kcal,
+             COUNT(id) AS cnt
+      FROM planned_exercises
+      GROUP BY entry_date
+    ''').get();
+    for (final row in exPlanRows) {
+      final d = row.read<String>('d');
+      final cnt = row.read<int>('cnt');
+      final burn = row.read<double>('burn_kcal').round();
+      if (cnt > 0 && !map.containsKey(d)) {
+        map[d] = 'Plan · -$burn kcal';
+      }
+    }
     return map;
   }
 
@@ -755,7 +859,7 @@ class VertigoRepository {
              COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.kcal ELSE 0 END), 0) AS total_kcal
       FROM entries e
       INNER JOIN entry_items ei ON ei.entry_id = e.id
-      WHERE e.entry_type = 'food' AND e.status != 'planned'
+      WHERE e.entry_type = 'food'
       GROUP BY e.entry_date
       HAVING total_kcal > ?
     ''', variables: [Variable.withInt(calorieGoal)]).get();
@@ -880,7 +984,7 @@ class VertigoRepository {
              COALESCE(SUM(CASE WHEN ei.item_status = 'ready' THEN ei.fat ELSE 0 END), 0) AS fat
       FROM entries e
       LEFT JOIN entry_items ei ON ei.entry_id = e.id
-      WHERE e.entry_type = 'food' AND e.status != 'planned' AND e.entry_date >= ? AND e.entry_date <= ?
+      WHERE e.entry_type = 'food' AND e.entry_date >= ? AND e.entry_date <= ?
       GROUP BY e.entry_date
       ORDER BY e.entry_date ASC
     ''', variables: [
@@ -913,8 +1017,7 @@ class VertigoRepository {
     final rows = await db.customSelect('''
       SELECT ei.food_id AS fid, COUNT(*) AS cnt
       FROM entry_items ei
-      INNER JOIN entries e ON e.id = ei.entry_id
-      WHERE ei.food_id IS NOT NULL AND e.status != 'planned' AND ei.item_status = 'ready'
+      WHERE ei.food_id IS NOT NULL AND ei.item_status = 'ready'
       GROUP BY ei.food_id
     ''').get();
     return {
@@ -990,7 +1093,62 @@ class VertigoRepository {
   }
 
   Future<void> deletePlannedItem(int itemId) async {
+    final existing = await (db.select(db.entryItems)
+          ..where((t) => t.id.equals(itemId)))
+        .getSingleOrNull();
+    if (existing != null &&
+        existing.itemStatus == 'ready' &&
+        existing.foodId != null) {
+      await _restorePantryIfStocked(
+        foodId: existing.foodId!,
+        gramsRestored: existing.grams ?? 0,
+      );
+    }
     await (db.delete(db.entryItems)..where((t) => t.id.equals(itemId))).go();
+  }
+
+  /// Toggles a planned meal item between Planned ('planned' = ☐) and
+  /// Realised/Eaten ('ready' = ☑) while keeping it in the Day Plan checklist!
+  Future<void> togglePlannedMealItemCompleted({
+    required EntryItem item,
+    required bool completed,
+  }) async {
+    final nextStatus = completed ? 'ready' : 'planned';
+    if (item.itemStatus == nextStatus) return;
+
+    await (db.update(db.entryItems)..where((t) => t.id.equals(item.id))).write(
+      EntryItemsCompanion(itemStatus: Value(nextStatus)),
+    );
+
+    if (item.foodId != null) {
+      if (completed) {
+        await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
+            .write(FoodsCompanion(lastUsedAt: Value(DateTime.now())));
+        await _consumePantryIfStocked(
+          foodId: item.foodId!,
+          gramsEaten: item.grams ?? 0,
+        );
+        await _maybeAutoFavorite(
+          item.foodId!,
+          defaultGrams: item.grams ?? 100,
+        );
+      } else {
+        await _restorePantryIfStocked(
+          foodId: item.foodId!,
+          gramsRestored: item.grams ?? 0,
+        );
+      }
+    }
+  }
+
+  /// Marks every item in a planned meal slot as completed (☑) or uncompleted (☐).
+  Future<void> setPlannedSlotCompleted(int entryId, bool completed) async {
+    final items = await (db.select(db.entryItems)
+          ..where((t) => t.entryId.equals(entryId)))
+        .get();
+    for (final it in items) {
+      await togglePlannedMealItemCompleted(item: it, completed: completed);
+    }
   }
 
   Future<void> clearPlannedSlot(String entryDate, String slot) async {
@@ -1058,16 +1216,97 @@ class VertigoRepository {
     await deletePlannedItem(item.id);
   }
 
-  /// Returns all dates that currently have at least 1 planned item, ordered ascending.
+  /// Returns all dates that currently have at least 1 planned meal or planned exercise, ordered ascending.
   Future<List<String>> getAllPlannedDates() async {
     final rows = await db.customSelect('''
-      SELECT DISTINCT e.entry_date AS d
-      FROM entries e
-      INNER JOIN entry_items ei ON ei.entry_id = e.id
-      WHERE e.status = 'planned'
-      ORDER BY e.entry_date ASC
+      SELECT d FROM (
+        SELECT DISTINCT e.entry_date AS d
+        FROM entries e
+        INNER JOIN entry_items ei ON ei.entry_id = e.id
+        WHERE e.status = 'planned'
+        UNION
+        SELECT DISTINCT entry_date AS d
+        FROM planned_exercises
+      )
+      ORDER BY d ASC
     ''').get();
     return rows.map((r) => r.read<String>('d')).toList();
+  }
+
+  // --- Planned Exercises (Plan vs. Realisation) ---
+
+  Future<List<PlannedExerciseItem>> getPlannedExercisesForDate(
+    String entryDate,
+  ) async {
+    final rows = await db.customSelect(
+      'SELECT * FROM planned_exercises WHERE entry_date = ? ORDER BY id ASC',
+      variables: [Variable.withString(entryDate)],
+    ).get();
+    return rows
+        .map(
+          (r) => PlannedExerciseItem(
+            id: r.read<int>('id'),
+            entryDate: r.read<String>('entry_date'),
+            exerciseName: r.read<String>('exercise_name'),
+            category: r.read<String>('category'),
+            durationMinutes: r.readNullable<double>('duration_minutes'),
+            metValue: r.read<double>('met_value'),
+            estimatedKcal: r.read<double>('estimated_kcal'),
+            weightKg: r.readNullable<double>('weight_kg'),
+            sets: r.readNullable<int>('sets'),
+            reps: r.readNullable<int>('reps'),
+            isCompleted: r.read<int>('is_completed') == 1,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> addPlannedExercises({
+    required String entryDate,
+    required List<ParsedExerciseItem> items,
+  }) async {
+    for (final ex in items) {
+      await db.customStatement(
+        '''
+        INSERT INTO planned_exercises (
+          entry_date, exercise_name, category, duration_minutes,
+          met_value, estimated_kcal, weight_kg, sets, reps, is_completed
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ''',
+        [
+          entryDate,
+          ex.exerciseName,
+          ex.category,
+          ex.durationMinutes,
+          ex.metValue,
+          ex.estimatedKcal,
+          ex.weightKg,
+          ex.sets,
+          ex.reps,
+        ],
+      );
+    }
+  }
+
+  Future<void> clearPlannedExercisesForDate(String entryDate) async {
+    await db.customStatement(
+      'DELETE FROM planned_exercises WHERE entry_date = ?',
+      [entryDate],
+    );
+  }
+
+  Future<void> togglePlannedExerciseCompleted(int id, bool completed) async {
+    await db.customStatement(
+      'UPDATE planned_exercises SET is_completed = ? WHERE id = ?',
+      [completed ? 1 : 0, id],
+    );
+  }
+
+  Future<void> deletePlannedExercise(int id) async {
+    await db.customStatement(
+      'DELETE FROM planned_exercises WHERE id = ?',
+      [id],
+    );
   }
 
   // --- Per-Day Calorie / Burn / Gain / Budget Target ---
@@ -1130,6 +1369,158 @@ class VertigoRepository {
           perGrams: r.read<double>('per_grams'),
         ),
     };
+  }
+
+  Future<FoodPriceRange?> getFoodPrice(int foodId) async {
+    final rows = await db.customSelect(
+      'SELECT * FROM food_prices WHERE food_id = ? LIMIT 1',
+      variables: [Variable.withInt(foodId)],
+    ).get();
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return FoodPriceRange(
+      foodId: r.read<int>('food_id'),
+      priceMinRp: r.read<int>('price_min_rp'),
+      priceMaxRp: r.read<int>('price_max_rp'),
+      perGrams: r.read<double>('per_grams'),
+    );
+  }
+
+  Future<PantryStockItem?> getPantryForFood(int foodId) async {
+    final rows = await db.customSelect(
+      'SELECT * FROM pantry_stock WHERE food_id = ? LIMIT 1',
+      variables: [Variable.withInt(foodId)],
+    ).get();
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return PantryStockItem(
+      id: r.read<int>('id'),
+      foodId: r.readNullable<int>('food_id'),
+      foodName: r.read<String>('food_name'),
+      piecesLeft: r.read<double>('pieces_left'),
+      piecesTotal: r.read<double>('pieces_total'),
+      gramsPerPiece: r.read<double>('grams_per_piece'),
+      packPriceRp: r.readNullable<int>('pack_price_rp'),
+    );
+  }
+
+  /// Realistic Indonesian Rupiah price estimator for every food in SQLite.
+  static FoodPriceRange estimateDefaultPriceForFoodName({
+    required int foodId,
+    required String name,
+    double? portionGrams,
+  }) {
+    final lower = name.trim().toLowerCase();
+
+    final exactTable = <String, (int, int, double)>{
+      'nasi goreng (biasa)': (12000, 18000, 250.0),
+      'nasi goreng spesial': (16000, 25000, 280.0),
+      'nasi goreng sosis': (14000, 22000, 260.0),
+      'nasi goreng mawut': (14000, 22000, 300.0),
+      'mie goreng (biasa)': (10000, 16000, 220.0),
+      'mie goreng telur': (13000, 20000, 260.0),
+      'bakso sapi (kuah)': (13000, 20000, 300.0),
+      'bakso urat': (16000, 25000, 320.0),
+      'nasi putih': (3000, 5000, 150.0),
+      'tempe goreng': (1500, 3000, 50.0),
+      'tahu goreng': (1500, 3000, 50.0),
+      'telur rebus': (2000, 3500, 50.0),
+      'dada ayam panggang': (10000, 18000, 120.0),
+      'greek yogurt': (12000, 20000, 150.0),
+      'granola': (6000, 10000, 45.0),
+      'blueberries': (15000, 25000, 50.0),
+      'madu': (3000, 6000, 21.0),
+      'kopi susu': (10000, 18000, 250.0),
+    };
+    final exact = exactTable[lower];
+    if (exact != null) {
+      return FoodPriceRange(
+        foodId: foodId,
+        priceMinRp: exact.$1,
+        priceMaxRp: exact.$2,
+        perGrams: exact.$3,
+      );
+    }
+
+    final refG =
+        (portionGrams != null && portionGrams > 0) ? portionGrams : 100.0;
+    final (int min100, int max100) = lower.contains('sosis') ||
+            lower.contains('sausage')
+        ? (4500, 8000)
+        : lower.contains('roti') || lower.contains('bread')
+            ? (4000, 7500)
+            : lower.contains('kopi saset') ||
+                    lower.contains('sachet') ||
+                    lower.contains('tora bika') ||
+                    lower.contains('kapal api')
+                ? (7500, 12500)
+                : lower.contains('oreo') ||
+                        lower.contains('biskuit') ||
+                        lower.contains('cookie')
+                    ? (6000, 10000)
+                    : lower.contains('susu') || lower.contains('milk')
+                        ? (2200, 3800)
+                        : lower.contains('keju') || lower.contains('cheese')
+                            ? (12000, 20000)
+                            : lower.contains('sapi') ||
+                                    lower.contains('beef') ||
+                                    lower.contains('rendang') ||
+                                    lower.contains('salmon')
+                                ? (13000, 20000)
+                                : lower.contains('ayam') ||
+                                        lower.contains('chicken') ||
+                                        lower.contains('ikan') ||
+                                        lower.contains('fish')
+                                    ? (7000, 12000)
+                                    : lower.contains('telur') ||
+                                            lower.contains('egg') ||
+                                            lower.contains('tempe') ||
+                                            lower.contains('tahu')
+                                        ? (3000, 5500)
+                                        : lower.contains('nasi') ||
+                                                lower.contains('rice') ||
+                                                lower.contains('mie')
+                                            ? (2500, 5000)
+                                            : (4000, 7500);
+
+    final f = (refG / 100.0).clamp(0.15, 5.0);
+    final mn = (((min100 * f) / 500).round() * 500).clamp(1000, 250000);
+    final mx = (((max100 * f) / 500).round() * 500).clamp(mn, 350000);
+    return FoodPriceRange(
+      foodId: foodId,
+      priceMinRp: mn,
+      priceMaxRp: mx,
+      perGrams: refG,
+    );
+  }
+
+  /// Ensures 100% of foods in SQLite have a realistic Rupiah price row in `food_prices`
+  /// without overwriting any manual prices the user has edited.
+  Future<void> backfillAllFoodPrices() async {
+    final all = await (db.select(db.foods)).get();
+    if (all.isEmpty) return;
+    final portionRows = await (db.select(db.foodPortions)
+          ..orderBy([(t) => OrderingTerm.desc(t.isDefault)]))
+        .get();
+    final defaultPortionByFood = <int, double>{};
+    for (final p in portionRows) {
+      defaultPortionByFood.putIfAbsent(p.foodId, () => p.grams);
+    }
+
+    for (final food in all) {
+      final est = estimateDefaultPriceForFoodName(
+        foodId: food.id,
+        name: food.name,
+        portionGrams: defaultPortionByFood[food.id],
+      );
+      await db.customStatement(
+        '''
+        INSERT OR IGNORE INTO food_prices (food_id, price_min_rp, price_max_rp, per_grams)
+        VALUES (?, ?, ?, ?)
+        ''',
+        [est.foodId, est.priceMinRp, est.priceMaxRp, est.perGrams],
+      );
+    }
   }
 
   Future<void> saveFoodPrice(FoodPriceRange price) async {
@@ -1227,5 +1618,26 @@ class VertigoRepository {
     final used = (gramsEaten / gPerPiece).clamp(0.25, left);
     final next = ((left - used) * 2).round() / 2.0; // nearest 0.5 piece
     await adjustPantryPieces(r.read<int>('id'), next < 0 ? 0 : next);
+  }
+
+  Future<void> _restorePantryIfStocked({
+    required int foodId,
+    required double gramsRestored,
+  }) async {
+    if (gramsRestored <= 0) return;
+    final rows = await db.customSelect(
+      'SELECT * FROM pantry_stock WHERE food_id = ? LIMIT 1',
+      variables: [Variable.withInt(foodId)],
+    ).get();
+    if (rows.isEmpty) return;
+    final r = rows.first;
+    final left = r.read<double>('pieces_left');
+    final total = r.read<double>('pieces_total');
+    final gPerPiece = r.read<double>('grams_per_piece');
+    if (gPerPiece <= 0) return;
+    final added = (gramsRestored / gPerPiece).clamp(0.25, 99.0);
+    final maxCap = total > left ? total : left + added;
+    final next = (((left + added) * 2).round() / 2.0).clamp(0.0, maxCap);
+    await adjustPantryPieces(r.read<int>('id'), next);
   }
 }

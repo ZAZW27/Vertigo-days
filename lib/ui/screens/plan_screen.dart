@@ -14,17 +14,33 @@ class _PlannedDayBundle {
     required this.date,
     required this.target,
     required this.entries,
+    required this.exercises,
   });
 
   final String dateStr;
   final DateTime date;
   final DayTargetConfig target;
   final List<DiaryEntryWithItems> entries;
+  final List<PlannedExerciseItem> exercises;
 
   double get totalKcal => entries.fold(
         0.0,
         (sum, e) => sum + e.items.fold(0.0, (s, i) => s + (i.kcal ?? 0)),
       );
+
+  double get realisedFoodKcal => entries.fold(
+        0.0,
+        (sum, e) => sum + e.totalKcal,
+      );
+
+  double get totalExerciseBurn => exercises.fold(
+        0.0,
+        (sum, ex) => sum + ex.estimatedKcal,
+      );
+
+  double get realisedExerciseBurn => exercises
+      .where((ex) => ex.isCompleted)
+      .fold(0.0, (sum, ex) => sum + ex.estimatedKcal);
 }
 
 /// Plan Tab:
@@ -67,7 +83,8 @@ class _PlanScreenState extends State<PlanScreen> {
     final bundles = <_PlannedDayBundle>[];
     for (final d in dates) {
       final entries = await _repo.getPlannedEntriesForDate(d);
-      if (entries.isEmpty) continue;
+      final exercises = await _repo.getPlannedExercisesForDate(d);
+      if (entries.isEmpty && exercises.isEmpty) continue;
       final target = await _repo.getDayTarget(d);
       final parsedDate = DateTime.tryParse(d) ?? DateTime.now();
       bundles.add(
@@ -76,6 +93,7 @@ class _PlanScreenState extends State<PlanScreen> {
           date: parsedDate,
           target: target,
           entries: entries,
+          exercises: exercises,
         ),
       );
     }
@@ -145,20 +163,64 @@ class _PlanScreenState extends State<PlanScreen> {
                   ],
                 ),
               ),
-              if (widget.onJumpToDiaryDate != null)
+              GestureDetector(
+                onTap: () async {
+                  final tmrwStr = DateFormat('yyyy-MM-dd').format(tomorrow);
+                  final generated = await showAutoPlanConfigSheet(
+                    context,
+                    repo: _repo,
+                    entryDate: tmrwStr,
+                    baseCalorieGoal: baseGoal,
+                  );
+                  if (generated == true) {
+                    await _load();
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: RemahColors.accent,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 13,
+                        color: RemahColors.text,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Auto Tmrw',
+                        style: RemahTypography.caption.copyWith(
+                          color: RemahColors.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (widget.onJumpToDiaryDate != null) ...[
+                const SizedBox(width: 6),
                 GestureDetector(
                   onTap: () => widget.onJumpToDiaryDate!(tomorrow),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                      horizontal: 10,
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: RemahColors.accent,
+                      color: RemahColors.dayFill,
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: RemahColors.accent),
                     ),
                     child: Text(
-                      'Plan Tmrw',
+                      'Open Diary',
                       style: RemahTypography.caption.copyWith(
                         color: RemahColors.text,
                         fontWeight: FontWeight.w700,
@@ -166,6 +228,7 @@ class _PlanScreenState extends State<PlanScreen> {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
         ),
@@ -240,7 +303,7 @@ class _PlanScreenState extends State<PlanScreen> {
                                             style: RemahTypography.bodyStrong,
                                           ),
                                           Text(
-                                            '${bundle.totalKcal.round()} / $effGoal kcal · $badge',
+                                            'Eaten ${bundle.realisedFoodKcal.round()} / ${bundle.totalKcal.round()} kcal · $badge',
                                             style: RemahTypography.caption
                                                 .copyWith(
                                               color: RemahColors.accent,
@@ -301,6 +364,9 @@ class _PlanScreenState extends State<PlanScreen> {
                                 ...bundle.entries.map((entry) {
                                   final slotLabel = entry.entry.rawText
                                       .replaceFirst('Plan · ', '');
+                                  final allDone = entry.items.isNotEmpty &&
+                                      entry.items.every(
+                                          (i) => i.itemStatus == 'ready');
                                   return Padding(
                                     padding: const EdgeInsets.only(bottom: 8),
                                     child: Column(
@@ -322,13 +388,17 @@ class _PlanScreenState extends State<PlanScreen> {
                                             GestureDetector(
                                               onTap: () async {
                                                 await _repo
-                                                    .logPlannedEntryToDiary(
-                                                        entry.entry.id);
-                                                HapticFeedback.mediumImpact();
+                                                    .setPlannedSlotCompleted(
+                                                  entry.entry.id,
+                                                  !allDone,
+                                                );
+                                                HapticFeedback.selectionClick();
                                                 await _load();
                                               },
                                               child: Text(
-                                                'Log $slotLabel',
+                                                allDone
+                                                    ? 'Uncheck $slotLabel'
+                                                    : 'Check $slotLabel',
                                                 style: RemahTypography.caption
                                                     .copyWith(
                                                   color: RemahColors.onSurface,
@@ -339,50 +409,168 @@ class _PlanScreenState extends State<PlanScreen> {
                                           ],
                                         ),
                                         const SizedBox(height: 4),
-                                        ...entry.items.map((it) => Padding(
-                                              padding: const EdgeInsets.only(
-                                                  bottom: 4),
-                                              child: Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: Text(
-                                                      it.name,
-                                                      style: RemahTypography
-                                                          .body
-                                                          .copyWith(
-                                                        color: RemahColors
-                                                            .onSurface,
-                                                        fontSize: 13,
-                                                      ),
+                                        ...entry.items.map((it) {
+                                          final isDone =
+                                              it.itemStatus == 'ready';
+                                          return Padding(
+                                            padding: const EdgeInsets.only(
+                                                bottom: 4),
+                                            child: Row(
+                                              children: [
+                                                GestureDetector(
+                                                  onTap: () async {
+                                                    await _repo
+                                                        .togglePlannedMealItemCompleted(
+                                                      item: it,
+                                                      completed: !isDone,
+                                                    );
+                                                    HapticFeedback
+                                                        .selectionClick();
+                                                    await _load();
+                                                  },
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                            right: 7),
+                                                    child: Icon(
+                                                      isDone
+                                                          ? Icons
+                                                              .check_box_rounded
+                                                          : Icons
+                                                              .check_box_outline_blank_rounded,
+                                                      size: 18,
+                                                      color: isDone
+                                                          ? RemahColors.accent
+                                                          : RemahColors
+                                                              .onSurface72,
                                                     ),
                                                   ),
-                                                  Text(
-                                                    '${it.portionLabel != null ? "${it.portionLabel} · " : ""}${it.grams?.round() ?? 100}g · ${it.kcal?.round() ?? 0} kcal',
-                                                    style:
-                                                        RemahTypography.caption,
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  GestureDetector(
-                                                    onTap: () async {
-                                                      await _repo
-                                                          .deletePlannedItem(
-                                                              it.id);
-                                                      await _load();
-                                                    },
-                                                    child: const Icon(
-                                                      Icons.close_rounded,
-                                                      size: 15,
-                                                      color: RemahColors
-                                                          .onSurface72,
+                                                ),
+                                                Expanded(
+                                                  child: Text(
+                                                    it.name,
+                                                    style: RemahTypography.body
+                                                        .copyWith(
+                                                      color: isDone
+                                                          ? RemahColors
+                                                              .onSurface72
+                                                          : RemahColors
+                                                              .onSurface,
+                                                      fontSize: 13,
+                                                      decoration: isDone
+                                                          ? TextDecoration
+                                                              .lineThrough
+                                                          : null,
                                                     ),
                                                   ),
-                                                ],
-                                              ),
-                                            )),
+                                                ),
+                                                Text(
+                                                  '${it.portionLabel != null ? "${it.portionLabel} · " : ""}${it.grams?.round() ?? 100}g · ${it.kcal?.round() ?? 0} kcal',
+                                                  style:
+                                                      RemahTypography.caption,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                GestureDetector(
+                                                  onTap: () async {
+                                                    await _repo
+                                                        .deletePlannedItem(
+                                                            it.id);
+                                                    await _load();
+                                                  },
+                                                  child: const Icon(
+                                                    Icons.close_rounded,
+                                                    size: 15,
+                                                    color:
+                                                        RemahColors.onSurface72,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        }),
                                       ],
                                     ),
                                   );
                                 }),
+                                if (bundle.exercises.isNotEmpty) ...[
+                                  const Divider(color: RemahColors.onSurface14),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Exercise Plan (${bundle.realisedExerciseBurn.round()} / ${bundle.totalExerciseBurn.round()} kcal burned)',
+                                    style: RemahTypography.label.copyWith(
+                                      color: RemahColors.accent,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  ...bundle.exercises.map((ex) => Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 4),
+                                        child: Row(
+                                          children: [
+                                            GestureDetector(
+                                              onTap: () async {
+                                                await _repo
+                                                    .togglePlannedExerciseCompleted(
+                                                  ex.id,
+                                                  !ex.isCompleted,
+                                                );
+                                                HapticFeedback.selectionClick();
+                                                await _load();
+                                              },
+                                              child: Padding(
+                                                padding: const EdgeInsets.only(
+                                                    right: 7),
+                                                child: Icon(
+                                                  ex.isCompleted
+                                                      ? Icons.check_box_rounded
+                                                      : Icons
+                                                          .check_box_outline_blank_rounded,
+                                                  size: 18,
+                                                  color: ex.isCompleted
+                                                      ? RemahColors.accent
+                                                      : RemahColors.onSurface72,
+                                                ),
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: Text(
+                                                '${ex.exerciseName} · ${ex.subtitle}',
+                                                style: RemahTypography.body
+                                                    .copyWith(
+                                                  color: ex.isCompleted
+                                                      ? RemahColors.onSurface72
+                                                      : RemahColors.onSurface,
+                                                  fontSize: 13,
+                                                  decoration: ex.isCompleted
+                                                      ? TextDecoration
+                                                          .lineThrough
+                                                      : null,
+                                                ),
+                                              ),
+                                            ),
+                                            Text(
+                                              '-${ex.estimatedKcal.round()} kcal',
+                                              style: RemahTypography.caption,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            GestureDetector(
+                                              onTap: () async {
+                                                await _repo
+                                                    .deletePlannedExercise(
+                                                        ex.id);
+                                                await _load();
+                                              },
+                                              child: const Icon(
+                                                Icons.close_rounded,
+                                                size: 15,
+                                                color: RemahColors.onSurface72,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      )),
+                                ],
                               ],
                             ),
                           ),

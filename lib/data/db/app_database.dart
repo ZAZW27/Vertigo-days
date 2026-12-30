@@ -233,6 +233,21 @@ class AppDatabase extends _$AppDatabase {
         pack_price_rp INTEGER
       );
     ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS planned_exercises (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_date TEXT NOT NULL,
+        exercise_name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'cardio',
+        duration_minutes REAL NOT NULL DEFAULT 20.0,
+        met_value REAL NOT NULL DEFAULT 6.0,
+        estimated_kcal REAL NOT NULL,
+        weight_kg REAL,
+        sets INTEGER,
+        reps INTEGER,
+        is_completed INTEGER NOT NULL DEFAULT 0
+      );
+    ''');
   }
 
   Future<void> _createFts5Index() async {

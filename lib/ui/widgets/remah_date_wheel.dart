@@ -29,7 +29,7 @@ class RemahDateWheel extends StatefulWidget {
     this.daySummaries = const {},
   });
 
-  static const double expandedHeight = 166.0;
+  static const double expandedHeight = 170.0;
   static const double collapsedHeight = 96.0;
 
   final DateTime selectedDate;
@@ -297,9 +297,9 @@ class _RemahDateWheelState extends State<RemahDateWheel>
       for (int d = -4; d <= 4; d++) activeOffset + d,
     ];
 
-    const double centerX = 24;
-    const double centerY = 32;
-    const double radius = 114;
+    const double centerX = 30;
+    const double centerY = 54;
+    const double radius = 102;
 
     // Fade out wheel descriptions early (gone by t == 0.4)
     final summaryFade = (1.0 - t * 2.5).clamp(0.0, 1.0);
@@ -365,18 +365,18 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                           final delta = offset - _wheelPos;
                           final dist = delta.abs();
 
-                          // --- WHEEL MODE GEOMETRY (exact original) ---
-                          final angle = 0.62 + delta * 0.48;
+                          // --- WHEEL MODE GEOMETRY (all 5 dates -2..+2 visible, zero overlap) ---
+                          final angle = 0.54 + delta * 0.43;
                           final xWheel = centerX + radius * math.cos(angle);
                           final yWheel = centerY + radius * math.sin(angle);
                           final d1 = dist.clamp(0.0, 1.0);
                           final d2 = (dist - 1.0).clamp(0.0, 1.0);
-                          final sizeWheel = 56.0 - (18.0 * d1) - (12.0 * d2);
+                          final sizeWheel = 50.0 - (16.0 * d1) - (9.0 * d2);
                           final isExtraWheelDate = dist > 2.15;
                           final opacityWheel = isExtraWheelDate
                               ? 0.0
-                              : (1.0 - (0.14 * d1) - (0.52 * d2))
-                                  .clamp(0.28, 1.0);
+                              : (1.0 - (0.12 * d1) - (0.42 * d2))
+                                  .clamp(0.38, 1.0);
 
                           // --- ROW MODE GEOMETRY (centered full-week strip) ---
                           final xRow = (width / 2) + delta * rowSpacing;
@@ -417,16 +417,25 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                           final isSelected = dist < 0.35;
                           final isToday = offset == 0;
                           final isUpcoming = offset > 0;
-                          final hasPlanOrLog =
-                              widget.daySummaries.containsKey(DateFormat('yyyy-MM-dd').format(_dateForOffset(offset)));
-                          final showSummary = !isExtraWheelDate &&
-                              (delta <= 0.35 || hasPlanOrLog) &&
-                              summaryFade > 0.02;
                           final date = _dateForOffset(offset);
                           final key = DateFormat('yyyy-MM-dd').format(date);
+                          final hasPlanOrLog =
+                              widget.daySummaries.containsKey(key);
+                          // Hide summary label on the bottom-left outer +2 chip so its text
+                          // never collides with the +1 chip immediately to its right; fade it
+                          // smoothly as it scrolls up toward +1.
+                          final bottomEdgeSummaryFade =
+                              (1.0 - ((delta - 0.95) / 0.30).clamp(0.0, 1.0))
+                                  .clamp(0.0, 1.0);
+                          final effectiveSummaryOpacity =
+                              summaryFade * bottomEdgeSummaryFade;
+                          final showSummary = !isExtraWheelDate &&
+                              delta <= 1.25 &&
+                              (delta <= 0.35 || hasPlanOrLog) &&
+                              effectiveSummaryOpacity > 0.02;
                           final overGoal = widget.overGoalDates.contains(key);
                           final maxSummaryW =
-                              (width - (x + size / 2 + 10) - 52).clamp(40.0, 150.0);
+                              (width - (x + size / 2 + 8) - 52).clamp(40.0, 150.0);
 
                           return Positioned(
                             left: x - size / 2,
@@ -450,9 +459,9 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                                     ),
                                   ),
                                   if (showSummary) ...[
-                                    const SizedBox(width: 10),
+                                    const SizedBox(width: 8),
                                     Opacity(
-                                      opacity: summaryFade,
+                                      opacity: effectiveSummaryOpacity,
                                       child: GestureDetector(
                                         onTap: () =>
                                             _animateTo(offset.toDouble()),
@@ -583,11 +592,15 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                         top: lerpDouble(70.0, 11.0, curvedT)!,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
-                            maxWidth: (width -
-                                    rightReserved -
-                                    lerpDouble(16.0, rowPillLeft, curvedT)! -
-                                    4)
-                                .clamp(56.0, 110.0),
+                            maxWidth: lerpDouble(
+                              74.0,
+                              (width -
+                                      rightReserved -
+                                      lerpDouble(16.0, rowPillLeft, curvedT)! -
+                                      4)
+                                  .clamp(56.0, 110.0),
+                              curvedT,
+                            )!,
                           ),
                           child: FittedBox(
                             fit: BoxFit.scaleDown,

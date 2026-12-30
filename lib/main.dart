@@ -4,6 +4,7 @@ import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/db/starter_foods_seed.dart';
+import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/screens/app_shell.dart';
 import 'package:remah/ui/screens/first_launch_screen.dart';
 
@@ -47,6 +48,7 @@ class _RemahAppState extends State<RemahApp> {
 
   Future<void> _bootstrap() async {
     await seedStarterFoodsIfEmpty(widget.db);
+    await VertigoRepository(widget.db).backfillAllFoodPrices();
     final settings = await widget.db.getSettings();
     if (!mounted) return;
     setState(() {

@@ -15,6 +15,7 @@ import 'package:remah/data/db/starter_foods_seed.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/main.dart';
 import 'package:remah/ui/widgets/exercise_picker_sheet.dart';
+import 'package:remah/ui/widgets/food_sheets.dart';
 import 'package:remah/ui/widgets/remah_date_wheel.dart';
 
 /// Human-style "imperfect actions" chaos & edge-case test suite:
@@ -325,6 +326,8 @@ void main() {
       expect(find.byIcon(Icons.expand_less_rounded), findsOneWidget);
       expect(find.text('kcal / 100g'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('Save changes'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save changes'));
       await tester
           .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
@@ -544,6 +547,208 @@ void main() {
         includeNonLocal: true,
       );
       expect(withNonLocal.nonLocalIdeas.isNotEmpty, isTrue);
+    });
+
+    test(
+        'SQLite price backfill covers 100% of foods, piece-pack form syncs Pantry, and Meal/Exercise Plan vs. Realisation toggles reversibly',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await seedStarterFoodsIfEmpty(db);
+      final repo = VertigoRepository(db);
+
+      // 1. Backfill populates prices for 100% of SQLite foods without overwriting edits
+      await repo.backfillAllFoodPrices();
+      final allFoods = await repo.getAllFoods();
+      final prices = await repo.getAllFoodPrices();
+      expect(prices.length, allFoods.length);
+      for (final f in allFoods) {
+        final p = prices[f.id]!;
+        expect(p.priceMinRp, greaterThan(0));
+        expect(p.priceMaxRp, greaterThanOrEqualTo(p.priceMinRp));
+      }
+
+      final firstFood = allFoods.first;
+      await repo.saveFoodPrice(
+        FoodPriceRange(
+          foodId: firstFood.id,
+          priceMinRp: 99000,
+          priceMaxRp: 110000,
+          perGrams: 250,
+        ),
+      );
+      await repo.backfillAllFoodPrices();
+      expect((await repo.getFoodPrice(firstFood.id))!.priceMinRp, 99000);
+
+      // 2. Bought-by-pieces FoodPricingFormController syncs pantry_stock + food_portions + food_prices
+      final sosisId = await repo.saveCustomFood(
+        name: 'Sosis So Nice Pack',
+        kcalPer100g: 170,
+        proteinPer100g: 12,
+      );
+      final pricingForm = FoodPricingFormController(
+        isBoughtByPieces: true,
+        initialPackPriceRp: '20000',
+        initialTotalPieces: '10',
+        initialPiecesLeft: '9',
+        initialGramsPerPiece: '40',
+      );
+      addTearDown(pricingForm.dispose);
+      await pricingForm.persistForFood(
+        repo: repo,
+        foodId: sosisId,
+        foodName: 'Sosis So Nice Pack',
+      );
+
+      final sosisPantry = await repo.getPantryForFood(sosisId);
+      expect(sosisPantry, isNotNull);
+      expect(sosisPantry!.piecesLeft, 9);
+      expect(sosisPantry.gramsPerPiece, 40);
+      expect((await repo.getFoodPrice(sosisId))!.priceMinRp, 2000);
+      expect((await repo.getPortions(sosisId)).first.grams, 40);
+
+      // 3. Meal Plan vs. Realisation reversible checkbox (☐ -> ☑ -> ☐)
+      final sosisFood =
+          (await repo.getAllFoods()).firstWhere((f) => f.id == sosisId);
+      await repo.addPlannedMealItems(
+        entryDate: '2026-12-31',
+        slot: 'Morning',
+        items: [
+          PendingFoodDraft.fromFood(
+            sosisFood,
+            grams: 80, // 2 pcs
+            portionLabel: '2 pcs',
+          ),
+        ],
+      );
+      var planned = (await repo.getPlannedEntriesForDate('2026-12-31')).first;
+      expect(planned.items.first.itemStatus, 'planned');
+      expect(planned.totalKcal, 0); // not eaten yet
+
+      // Check item (☑) -> realised kcal increases & Pantry drops 9 -> 7 pcs
+      await repo.togglePlannedMealItemCompleted(
+        item: planned.items.first,
+        completed: true,
+      );
+      planned = (await repo.getPlannedEntriesForDate('2026-12-31')).first;
+      expect(planned.items.first.itemStatus, 'ready');
+      expect(planned.totalKcal, closeTo(136.0, 0.5));
+      expect((await repo.getPantryForFood(sosisId))!.piecesLeft, closeTo(7.0, 0.01));
+
+      // Uncheck item (☐) -> realised kcal returns to 0 & Pantry restores 7 -> 9 pcs
+      await repo.togglePlannedMealItemCompleted(
+        item: planned.items.first,
+        completed: false,
+      );
+      planned = (await repo.getPlannedEntriesForDate('2026-12-31')).first;
+      expect(planned.items.first.itemStatus, 'planned');
+      expect(planned.totalKcal, 0);
+      expect((await repo.getPantryForFood(sosisId))!.piecesLeft, closeTo(9.0, 0.01));
+
+      // 4. Exercise Plan vs. Realisation
+      final workouts = MealPlanEngine.autoGenerateExercisePlan(
+        targetBurnKcal: 300,
+        bodyWeightKg: 70,
+      );
+      expect(workouts.length, 3);
+      final totalEstBurn =
+          workouts.fold(0.0, (s, w) => s + w.estimatedKcal);
+      expect(totalEstBurn, greaterThan(220));
+
+      await repo.addPlannedExercises(
+        entryDate: '2026-12-31',
+        items: workouts,
+      );
+      var exPlan = await repo.getPlannedExercisesForDate('2026-12-31');
+      expect(exPlan.length, 3);
+      expect(exPlan.every((e) => !e.isCompleted), isTrue);
+
+      await repo.togglePlannedExerciseCompleted(exPlan.first.id, true);
+      exPlan = await repo.getPlannedExercisesForDate('2026-12-31');
+      expect(exPlan.first.isCompleted, isTrue);
+
+      await repo.togglePlannedExerciseCompleted(exPlan.first.id, false);
+      exPlan = await repo.getPlannedExercisesForDate('2026-12-31');
+      expect(exPlan.first.isCompleted, isFalse);
+    });
+
+    testWidgets(
+        'Date wheel renders 2nd previous day unclipped, Auto-Plan asks budget first, and Exercise checklist updates "If all done" burn live',
+        (tester) async {
+      AppLanguageController.instance.setLang(AppLang.en);
+      tester.view.physicalSize = const Size(380, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        await VertigoRepository(db).backfillAllFoodPrices();
+        await db.getSettings();
+      });
+
+      await tester.pumpWidget(RemahApp(db: db, skipOnboardingForTest: true));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 1. Verify 2nd previous day (today - 2 days) is visible inside the header (top >= 0)
+      final twoDaysAgo = DateTime.now().subtract(const Duration(days: 2));
+      final twoDaysAgoFinder = find.descendant(
+        of: find.byType(RemahDateWheel),
+        matching: find.text('${twoDaysAgo.day}'),
+      );
+      expect(twoDaysAgoFinder, findsWidgets);
+      final chipTop = tester.getTopLeft(twoDaysAgoFinder.first).dy;
+      expect(chipTop, greaterThanOrEqualTo(4.0));
+
+      // 2. Tap "Auto-Plan Day" -> opens "Configure Auto-Plan" modal BEFORE generating!
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -140));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Auto-Plan Day'));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Configure Auto-Plan'), findsOneWidget);
+      expect(
+        find.text('How much should this plan spend? (Rupiah)'),
+        findsOneWidget,
+      );
+      expect(find.text('Include Exercise Plan'), findsOneWidget);
+
+      // Select Rp 50k budget and tap Generate Day Plan
+      await tester.tap(find.text('Rp 50k'));
+      await tester.pump();
+
+      final genBtn = find.text('Generate Day Plan');
+      await tester.ensureVisible(genBtn);
+      await tester.tap(genBtn);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      // 3. Verify "If all done:" sub-label is shown under Exercise on the Calories card!
+      expect(find.textContaining('If all done:'), findsOneWidget);
+
+      // 4. Scroll down to Exercise Plan & check the last workout checkbox -> realised burn updates live!
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -450));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -450));
+      await tester.pumpAndSettle();
+      final uncheckedBoxes = find.byIcon(Icons.check_box_outline_blank_rounded);
+      expect(uncheckedBoxes, findsWidgets);
+      await tester.tap(uncheckedBoxes.last);
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.check_box_rounded), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.runAsync(db.close);
     });
   });
 }

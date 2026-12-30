@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:remah/core/services/ai_provider_config.dart';
+import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/core/services/food_lookup_service.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
@@ -456,10 +457,13 @@ abstract final class MealPlanEngine {
 
     final custom = customPrices[food.id];
     if (custom != null) {
+      final mult = regionMultiplier(regionTier);
       final (mn, mx) = custom.estimateForGrams(grams);
+      final adjMin = (((mn * mult) / 500).round() * 500).clamp(500, 999999);
+      final adjMax = (((mx * mult) / 500).round() * 500).clamp(adjMin, 999999);
       return CostEstimateRp(
-        cashMinRp: mn,
-        cashMaxRp: mx,
+        cashMinRp: adjMin,
+        cashMaxRp: adjMax,
         usedPantryStock: false,
       );
     }
@@ -939,5 +943,60 @@ abstract final class MealPlanEngine {
     } finally {
       client.close();
     }
+  }
+
+  /// Offline realistic daily Exercise Plan generator using exact MET * weight * hours math.
+  static List<ParsedExerciseItem> autoGenerateExercisePlan({
+    required int targetBurnKcal,
+    required double bodyWeightKg,
+  }) {
+    final safeKg = bodyWeightKg.clamp(35.0, 200.0);
+    final goalBurn = targetBurnKcal.clamp(100, 1800).toDouble();
+
+    final pushUpMins = 8.0;
+    final pushUpKcal = 5.0 * safeKg * (pushUpMins / 60.0);
+
+    final squatMins = 9.0;
+    final squatKcal = 5.5 * safeKg * (squatMins / 60.0);
+
+    final strengthTotal = pushUpKcal + squatKcal;
+    final remainingForCardio =
+        (goalBurn - strengthTotal).clamp(60.0, 1400.0);
+
+    final useJogging = goalBurn >= 240;
+    final cardioName = useJogging ? 'Jogging' : 'Brisk Walking';
+    final cardioMet = useJogging ? 7.5 : 4.5;
+    final rawCardioMins = (remainingForCardio / (cardioMet * safeKg)) * 60.0;
+    final cardioMins =
+        ((rawCardioMins / 5.0).round() * 5.0).clamp(10.0, 90.0);
+    final cardioKcal = cardioMet * safeKg * (cardioMins / 60.0);
+
+    return [
+      ParsedExerciseItem(
+        exerciseName: '$cardioName (${cardioMins.round()} min)',
+        category: 'cardio',
+        durationMinutes: cardioMins,
+        metValue: cardioMet,
+        estimatedKcal: cardioKcal,
+      ),
+      ParsedExerciseItem(
+        exerciseName: 'Push-ups',
+        category: 'strength',
+        durationMinutes: pushUpMins,
+        metValue: 5.0,
+        estimatedKcal: pushUpKcal,
+        sets: 3,
+        reps: 12,
+      ),
+      ParsedExerciseItem(
+        exerciseName: 'Bodyweight Squats',
+        category: 'strength',
+        durationMinutes: squatMins,
+        metValue: 5.5,
+        estimatedKcal: squatKcal,
+        sets: 3,
+        reps: 15,
+      ),
+    ];
   }
 }

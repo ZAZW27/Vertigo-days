@@ -33,6 +33,574 @@ Future<bool?> showDayTargetAndBudgetSheet(
   );
 }
 
+/// Opens the Pre-Generate Options modal BEFORE auto-generating a day's plan!
+/// Asks:
+/// 1. "How much should this plan spend?" (Rp budget + Java/Standard/Balikpapan tier)
+/// 2. Calorie / Burn-or-Gain target for this day
+/// 3. Include Exercise Plan? (ON/OFF + target burn kcal)
+/// 4. Allow non-local food ideas? + Smart Offline vs AI Generator
+Future<bool?> showAutoPlanConfigSheet(
+  BuildContext context, {
+  required VertigoRepository repo,
+  required String entryDate,
+  required int baseCalorieGoal,
+}) async {
+  final current = await repo.getDayTarget(entryDate);
+  final existingEx = await repo.getPlannedExercisesForDate(entryDate);
+  if (!context.mounted) return null;
+  return showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: RemahColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+    ),
+    builder: (_) => _AutoPlanConfigSheetBody(
+      repo: repo,
+      initial: current,
+      baseCalorieGoal: baseCalorieGoal,
+      initialIncludeExercise:
+          existingEx.isNotEmpty || current.burnExerciseGoal > 0,
+    ),
+  );
+}
+
+class _AutoPlanConfigSheetBody extends StatefulWidget {
+  const _AutoPlanConfigSheetBody({
+    required this.repo,
+    required this.initial,
+    required this.baseCalorieGoal,
+    required this.initialIncludeExercise,
+  });
+
+  final VertigoRepository repo;
+  final DayTargetConfig initial;
+  final int baseCalorieGoal;
+  final bool initialIncludeExercise;
+
+  @override
+  State<_AutoPlanConfigSheetBody> createState() =>
+      _AutoPlanConfigSheetBodyState();
+}
+
+class _AutoPlanConfigSheetBodyState extends State<_AutoPlanConfigSheetBody> {
+  final AiConfigStore _aiStore = AiConfigStore();
+
+  late String _mode = widget.initial.mode;
+  late int _delta = widget.initial.calorieDelta;
+  late String _region = widget.initial.regionTier;
+  late bool _includeExercise = true;
+  bool _includeNonLocal = false;
+  bool _useAi = false;
+  bool _generating = false;
+  String? _errorMsg;
+
+  late final TextEditingController _budgetC = TextEditingController(
+    text: (widget.initial.budgetRp != null && widget.initial.budgetRp! > 0)
+        ? widget.initial.budgetRp.toString()
+        : '',
+  );
+  late final TextEditingController _customKcalC = TextEditingController(
+    text: (widget.initial.customCalorieGoal ?? widget.baseCalorieGoal)
+        .toString(),
+  );
+  late final TextEditingController _burnExC = TextEditingController(
+    text: (widget.initial.burnExerciseGoal > 0
+            ? widget.initial.burnExerciseGoal
+            : 300)
+        .toString(),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _includeExercise =
+        widget.initialIncludeExercise ? true : true; // default ON for full plan
+  }
+
+  @override
+  void dispose() {
+    _budgetC.dispose();
+    _customKcalC.dispose();
+    _burnExC.dispose();
+    super.dispose();
+  }
+
+  int get _effectiveFoodGoal {
+    if (_mode == 'custom') {
+      return (int.tryParse(_customKcalC.text.trim()) ?? widget.baseCalorieGoal)
+          .clamp(1000, 8000);
+    }
+    return (widget.baseCalorieGoal + _delta).clamp(1000, 8000);
+  }
+
+  Widget _chip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: RemahMotion.fast,
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? RemahColors.accent : RemahColors.onSurface14,
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Text(
+          label,
+          style: RemahTypography.caption.copyWith(
+            color: selected ? RemahColors.text : RemahColors.onSurface,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _generateNow() async {
+    if (_generating) return;
+    setState(() {
+      _generating = true;
+      _errorMsg = null;
+    });
+
+    try {
+      final rawBudget =
+          int.tryParse(_budgetC.text.trim().replaceAll(RegExp(r'[^0-9]'), ''));
+      final budgetRp = (rawBudget != null && rawBudget > 0) ? rawBudget : null;
+      final burnTarget = _includeExercise
+          ? (int.tryParse(_burnExC.text.trim()) ?? 300).clamp(100, 3000)
+          : 0;
+      final customK = int.tryParse(_customKcalC.text.trim());
+
+      final cfg = DayTargetConfig(
+        entryDate: widget.initial.entryDate,
+        mode: _mode,
+        calorieDelta: _delta,
+        customCalorieGoal: _mode == 'custom' ? customK : null,
+        burnExerciseGoal: burnTarget,
+        budgetRp: budgetRp,
+        regionTier: _region,
+      );
+      await widget.repo.saveDayTarget(cfg);
+
+      final foodGoal = cfg.effectiveCalorieGoal(widget.baseCalorieGoal);
+      final allFoods = await widget.repo.getAllFoods();
+      final favs = await widget.repo.getFavorites();
+      final counts = await widget.repo.getFoodLogCounts();
+      final prices = await widget.repo.getAllFoodPrices();
+      final pantry = await widget.repo.getPantryStock();
+      final pantryMap = {
+        for (final p in pantry)
+          if (p.foodId != null && p.piecesLeft > 0) p.foodId!: p,
+      };
+      final favIds = favs.map((f) => f.foodId).whereType<int>().toSet();
+
+      AiConfig? aiCfg;
+      if (_useAi) {
+        aiCfg = await _aiStore.load();
+        if (!aiCfg.hasKey) {
+          setState(() {
+            _generating = false;
+            _errorMsg =
+                'No AI API key set in Settings — switch to Smart Offline or add an API key first.';
+          });
+          return;
+        }
+      }
+
+      for (final slot in MealSlot.values) {
+        await widget.repo.clearPlannedSlot(widget.initial.entryDate, slot.label);
+        List<PendingFoodDraft> drafts = [];
+        if (_useAi && aiCfg != null) {
+          drafts = await MealPlanEngine.autoGenerateSlotWithAi(
+            slot: slot,
+            allFoods: allFoods,
+            dailyCalorieGoal: foodGoal,
+            config: aiCfg,
+            includeNonLocal: _includeNonLocal,
+            dailyBudgetRp: budgetRp,
+            regionTier: _region,
+            pantryItems: pantry,
+          );
+        }
+        if (drafts.isEmpty) {
+          drafts = MealPlanEngine.autoGenerateSlotOffline(
+            slot: slot,
+            allFoods: allFoods,
+            favoriteFoodIds: favIds,
+            logCounts: counts,
+            dailyCalorieGoal: foodGoal,
+            pantryByFoodId: pantryMap,
+            customPrices: prices,
+            dailyBudgetRp: budgetRp,
+            regionTier: _region,
+            includeNonLocal: _includeNonLocal,
+          );
+        }
+        if (drafts.isNotEmpty) {
+          await widget.repo.addPlannedMealItems(
+            entryDate: widget.initial.entryDate,
+            slot: slot.label,
+            items: drafts,
+          );
+        }
+      }
+
+      // Generate or clear Planned Exercises
+      await widget.repo.clearPlannedExercisesForDate(widget.initial.entryDate);
+      if (_includeExercise && burnTarget > 0) {
+        final latestW = await widget.repo.getLatestWeight();
+        final bodyKg = latestW?.weightKg ?? 70.0;
+        final workouts = MealPlanEngine.autoGenerateExercisePlan(
+          targetBurnKcal: burnTarget,
+          bodyWeightKg: bodyKg,
+        );
+        await widget.repo.addPlannedExercises(
+          entryDate: widget.initial.entryDate,
+          items: workouts,
+        );
+      }
+
+      HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on FoodLookupException catch (e) {
+      if (mounted) {
+        setState(() {
+          _generating = false;
+          _errorMsg = e.message;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _generating = false;
+          _errorMsg = 'Generation failed: $e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + bottomInset),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: RemahColors.onSurface40,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Configure Auto-Plan',
+                      style: RemahTypography.title.copyWith(
+                        color: RemahColors.onSurface,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                  RemahNutrientChip(
+                    label: '$_effectiveFoodGoal kcal',
+                    highlighted: true,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Choose how much to spend, calorie target, and workouts for ${widget.initial.entryDate}.',
+                style: RemahTypography.caption,
+              ),
+              const SizedBox(height: 14),
+
+              // 1. HOW MUCH SHOULD THIS PLAN SPEND?
+              Text(
+                'How much should this plan spend? (Rupiah)',
+                style: RemahTypography.bodyStrong.copyWith(fontSize: 13.5),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _chip(
+                    label: 'No limit',
+                    selected: _budgetC.text.trim().isEmpty,
+                    onTap: () => setState(() => _budgetC.clear()),
+                  ),
+                  for (final preset in [20000, 30000, 50000, 75000, 100000])
+                    _chip(
+                      label: 'Rp ${(preset / 1000).round()}k',
+                      selected: _budgetC.text.trim() == '$preset',
+                      onTap: () =>
+                          setState(() => _budgetC.text = preset.toString()),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _budgetC,
+                keyboardType: TextInputType.number,
+                style: RemahTypography.bodyStrong,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: 'Custom daily budget (optional)',
+                  labelStyle: RemahTypography.caption,
+                  prefixText: 'Rp ',
+                  filled: true,
+                  fillColor: RemahColors.onSurface10,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _chip(
+                    label: 'Java (~20% cheaper)',
+                    selected: _region == 'java',
+                    onTap: () => setState(() => _region = 'java'),
+                  ),
+                  _chip(
+                    label: 'Standard',
+                    selected: _region == 'standard',
+                    onTap: () => setState(() => _region = 'standard'),
+                  ),
+                  _chip(
+                    label: 'Balikpapan / Outer (+28%)',
+                    selected: _region == 'outer',
+                    onTap: () => setState(() => _region = 'outer'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // 2. CALORIE GOAL FOR THIS DAY
+              Text(
+                'Calorie target',
+                style: RemahTypography.bodyStrong.copyWith(fontSize: 13.5),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _chip(
+                    label: 'Cut (-500)',
+                    selected: _mode == 'burn' && _delta == -500,
+                    onTap: () => setState(() {
+                      _mode = 'burn';
+                      _delta = -500;
+                    }),
+                  ),
+                  _chip(
+                    label: 'Light Cut (-300)',
+                    selected: _mode == 'burn' && _delta == -300,
+                    onTap: () => setState(() {
+                      _mode = 'burn';
+                      _delta = -300;
+                    }),
+                  ),
+                  _chip(
+                    label: 'Maintain (${widget.baseCalorieGoal})',
+                    selected: _mode == 'maintain',
+                    onTap: () => setState(() {
+                      _mode = 'maintain';
+                      _delta = 0;
+                    }),
+                  ),
+                  _chip(
+                    label: 'Gain (+300)',
+                    selected: _mode == 'gain' && _delta == 300,
+                    onTap: () => setState(() {
+                      _mode = 'gain';
+                      _delta = 300;
+                    }),
+                  ),
+                  _chip(
+                    label: 'Bulk (+500)',
+                    selected: _mode == 'gain' && _delta == 500,
+                    onTap: () => setState(() {
+                      _mode = 'gain';
+                      _delta = 500;
+                    }),
+                  ),
+                  _chip(
+                    label: 'Custom',
+                    selected: _mode == 'custom',
+                    onTap: () => setState(() => _mode = 'custom'),
+                  ),
+                ],
+              ),
+              if (_mode == 'custom') ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _customKcalC,
+                  keyboardType: TextInputType.number,
+                  style: RemahTypography.bodyStrong,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: 'Custom food calorie target',
+                    suffixText: 'kcal',
+                    filled: true,
+                    fillColor: RemahColors.onSurface10,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+
+              // 3. EXERCISE PLAN TOGGLE + TARGET BURN
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: RemahColors.onSurface10,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Include Exercise Plan',
+                                style: RemahTypography.bodyStrong
+                                    .copyWith(fontSize: 13.5),
+                              ),
+                              const Text(
+                                'Adds checkable workouts so burned kcal counts as you finish them',
+                                style: RemahTypography.caption,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _includeExercise,
+                          activeThumbColor: RemahColors.accent,
+                          onChanged: (v) =>
+                              setState(() => _includeExercise = v),
+                        ),
+                      ],
+                    ),
+                    if (_includeExercise) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final b in [150, 250, 350, 500])
+                            _chip(
+                              label: 'Burn $b kcal',
+                              selected: _burnExC.text.trim() == '$b',
+                              onTap: () =>
+                                  setState(() => _burnExC.text = '$b'),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _burnExC,
+                        keyboardType: TextInputType.number,
+                        style: RemahTypography.bodyStrong,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          labelText: 'Target exercise burn',
+                          labelStyle: RemahTypography.caption,
+                          suffixText: 'kcal',
+                          filled: true,
+                          fillColor: RemahColors.onSurface10,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // 4. NON-LOCAL FOODS & ENGINE OPTIONS
+              Row(
+                children: [
+                  Expanded(
+                    child: _chip(
+                      label: _includeNonLocal
+                          ? 'Non-local ideas: ON'
+                          : 'Local foods only',
+                      selected: _includeNonLocal,
+                      onTap: () => setState(
+                          () => _includeNonLocal = !_includeNonLocal),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _chip(
+                      label: _useAi ? 'AI Generator' : 'Smart Offline',
+                      selected: _useAi,
+                      onTap: () => setState(() => _useAi = !_useAi),
+                    ),
+                  ),
+                ],
+              ),
+              if (_errorMsg != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _errorMsg!,
+                  style: RemahTypography.caption.copyWith(
+                    color: RemahColors.accent,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              RemahPrimaryButton(
+                label: _generating ? 'Generating plan...' : 'Generate Day Plan',
+                onPressed: _generating ? null : _generateNow,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DayTargetSheetBody extends StatefulWidget {
   const _DayTargetSheetBody({
     required this.repo,
@@ -1101,7 +1669,7 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
                 ),
               ),
               const SizedBox(height: 8),
-              // Auto-fill (offline) + AI Suggest buttons
+              // Auto-fill (offline) + AI Suggest + Full Day Config buttons
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
@@ -1117,7 +1685,9 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
                           ),
                           alignment: Alignment.center,
                           child: Text(
-                            'Auto-fill ${_slot.mealType}',
+                            'Auto ${_slot.mealType}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: RemahTypography.caption.copyWith(
                               color: RemahColors.text,
                               fontWeight: FontWeight.w700,
@@ -1126,7 +1696,7 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: GestureDetector(
                         onTap: _aiLoading ? null : _autoFillAi,
@@ -1142,30 +1712,77 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
                             children: [
                               if (_aiLoading) ...[
                                 const SizedBox(
-                                  width: 13,
-                                  height: 13,
+                                  width: 12,
+                                  height: 12,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
                                     color: RemahColors.accent,
                                   ),
                                 ),
-                                const SizedBox(width: 6),
+                                const SizedBox(width: 5),
                               ] else ...[
                                 const Icon(
                                   Icons.auto_awesome_rounded,
-                                  size: 14,
+                                  size: 13,
                                   color: RemahColors.accent,
                                 ),
-                                const SizedBox(width: 5),
+                                const SizedBox(width: 4),
                               ],
-                              Text(
-                                _aiLoading ? 'Generating...' : 'AI Suggest',
-                                style: RemahTypography.caption.copyWith(
-                                  color: RemahColors.onSurface,
-                                  fontWeight: FontWeight.w600,
+                              Flexible(
+                                child: Text(
+                                  _aiLoading ? 'Generating...' : 'AI Slot',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: RemahTypography.caption.copyWith(
+                                    color: RemahColors.onSurface,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: () async {
+                        final generated = await showAutoPlanConfigSheet(
+                          context,
+                          repo: widget.repo,
+                          entryDate: widget.entryDate,
+                          baseCalorieGoal: widget.effectiveCalorieGoal,
+                        );
+                        if (generated == true) {
+                          final nextTarget =
+                              await widget.repo.getDayTarget(widget.entryDate);
+                          widget.onMutated?.call();
+                          await _refreshPlanned();
+                          if (mounted) {
+                            setState(() {
+                              _dayTarget = nextTarget;
+                              _bannerMsg =
+                                  'Full day plan generated (${nextTarget.shortBadge(widget.effectiveCalorieGoal)})!';
+                              _bannerIsError = false;
+                            });
+                          }
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: RemahColors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: RemahColors.accent),
+                        ),
+                        child: Text(
+                          'Auto Day ⚙',
+                          style: RemahTypography.caption.copyWith(
+                            color: RemahColors.accent,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),

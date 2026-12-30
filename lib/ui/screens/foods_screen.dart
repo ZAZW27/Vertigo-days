@@ -23,6 +23,8 @@ class _FoodsScreenState extends State<FoodsScreen> {
   final _searchController = TextEditingController();
   List<Food> _savedFoods = [];
   List<Favorite> _favorites = [];
+  Map<int, FoodPriceRange> _prices = {};
+  Map<int, PantryStockItem> _pantryByFood = {};
 
   @override
   void initState() {
@@ -40,9 +42,16 @@ class _FoodsScreenState extends State<FoodsScreen> {
     final q = _searchController.text.trim();
     final foods = await _repo.searchFoods(q, limit: 60);
     final favs = await _repo.getFavorites();
+    final prices = await _repo.getAllFoodPrices();
+    final pantry = await _repo.getPantryStock();
     if (!mounted) return;
     setState(() {
       _savedFoods = foods;
+      _prices = prices;
+      _pantryByFood = {
+        for (final p in pantry)
+          if (p.foodId != null) p.foodId!: p,
+      };
       _favorites = q.isEmpty
           ? favs
           : favs
@@ -161,6 +170,19 @@ class _FoodsScreenState extends State<FoodsScreen> {
         final kcal = food.kcalPer100g != null
             ? '${food.kcalPer100g!.round()} kcal / 100 g'
             : '- kcal / 100 g';
+        final pStock = _pantryByFood[food.id];
+        final price = _prices[food.id];
+        String priceHint = '';
+        if (pStock != null) {
+          priceHint = ' · ${pStock.piecesLeft.round()} pcs left';
+        } else if (price != null) {
+          String k(int v) => v >= 1000
+              ? '${(v / 1000).toStringAsFixed(v % 1000 == 0 ? 0 : 1)}k'
+              : '$v';
+          priceHint = price.priceMinRp == price.priceMaxRp
+              ? ' · Rp ${k(price.priceMinRp)}'
+              : ' · Rp ${k(price.priceMinRp)}–${k(price.priceMaxRp)}';
+        }
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
           title: Text(
@@ -168,7 +190,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
             style: RemahTypography.bodyStrong.copyWith(color: RemahColors.text),
           ),
           subtitle: Text(
-            kcal,
+            '$kcal$priceHint',
             style: RemahTypography.label.copyWith(color: RemahColors.text64),
           ),
           trailing: const Icon(

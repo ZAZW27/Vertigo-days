@@ -5,6 +5,310 @@ import 'package:remah/data/db/app_database.dart';
 import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/widgets/remah_cards.dart';
 
+/// Shared form controller for manual Rupiah price range OR "Bought by pieces / pack"
+/// (syncs directly with `food_prices`, `pantry_stock`, and `food_portions`).
+class FoodPricingFormController {
+  FoodPricingFormController({
+    String initialMinRp = '',
+    String initialMaxRp = '',
+    String initialPerGrams = '100',
+    String initialPackPriceRp = '',
+    String initialTotalPieces = '10',
+    String initialPiecesLeft = '10',
+    String initialGramsPerPiece = '35',
+    this.isBoughtByPieces = false,
+  })  : minRpC = TextEditingController(text: initialMinRp),
+        maxRpC = TextEditingController(text: initialMaxRp),
+        perGramsC = TextEditingController(text: initialPerGrams),
+        packPriceC = TextEditingController(text: initialPackPriceRp),
+        totalPiecesC = TextEditingController(text: initialTotalPieces),
+        piecesLeftC = TextEditingController(text: initialPiecesLeft),
+        gramsPerPieceC = TextEditingController(text: initialGramsPerPiece);
+
+  final TextEditingController minRpC;
+  final TextEditingController maxRpC;
+  final TextEditingController perGramsC;
+  final TextEditingController packPriceC;
+  final TextEditingController totalPiecesC;
+  final TextEditingController piecesLeftC;
+  final TextEditingController gramsPerPieceC;
+  bool isBoughtByPieces;
+  bool userTouched = false;
+
+  void prefillEstimated({
+    required String foodName,
+    double? defaultPortionGrams,
+  }) {
+    final est = VertigoRepository.estimateDefaultPriceForFoodName(
+      foodId: 0,
+      name: foodName,
+      portionGrams: defaultPortionGrams,
+    );
+    minRpC.text = est.priceMinRp.toString();
+    maxRpC.text = est.priceMaxRp.toString();
+    perGramsC.text = est.perGrams.round().toString();
+    if (defaultPortionGrams != null && defaultPortionGrams > 0) {
+      gramsPerPieceC.text = defaultPortionGrams.round().toString();
+    }
+  }
+
+  Future<void> loadExisting(
+    VertigoRepository repo,
+    int foodId, {
+    double? fallbackPieceGrams,
+  }) async {
+    final pantry = await repo.getPantryForFood(foodId);
+    final price = await repo.getFoodPrice(foodId);
+    if (pantry != null) {
+      isBoughtByPieces = true;
+      totalPiecesC.text = pantry.piecesTotal.round().toString();
+      piecesLeftC.text = pantry.piecesLeft == pantry.piecesLeft.roundToDouble()
+          ? pantry.piecesLeft.round().toString()
+          : pantry.piecesLeft.toStringAsFixed(1);
+      gramsPerPieceC.text = pantry.gramsPerPiece.round().toString();
+      packPriceC.text = pantry.packPriceRp?.toString() ?? '';
+    } else if (fallbackPieceGrams != null && fallbackPieceGrams > 0) {
+      gramsPerPieceC.text = fallbackPieceGrams.round().toString();
+    }
+    if (price != null) {
+      minRpC.text = price.priceMinRp.toString();
+      maxRpC.text = price.priceMaxRp.toString();
+      perGramsC.text = price.perGrams.round().toString();
+    }
+  }
+
+  int? _intOpt(TextEditingController c) =>
+      int.tryParse(c.text.trim().replaceAll(RegExp(r'[^0-9]'), ''));
+
+  double? _dblOpt(TextEditingController c) =>
+      double.tryParse(c.text.trim().replaceAll(',', '.'));
+
+  Future<void> persistForFood({
+    required VertigoRepository repo,
+    int? foodId,
+    required String foodName,
+  }) async {
+    final validFoodId = (foodId != null && foodId > 0) ? foodId : null;
+    if (isBoughtByPieces) {
+      final total = (_dblOpt(totalPiecesC) ?? 10).clamp(1.0, 999.0);
+      final left = (_dblOpt(piecesLeftC) ?? total).clamp(0.0, 999.0);
+      final gPerPc = (_dblOpt(gramsPerPieceC) ?? 35).clamp(1.0, 2000.0);
+      final packRp = _intOpt(packPriceC);
+
+      await repo.upsertPantryStock(
+        foodId: validFoodId,
+        foodName: foodName,
+        piecesLeft: left,
+        piecesTotal: total >= left ? total : left,
+        gramsPerPiece: gPerPc,
+        packPriceRp: (packRp != null && packRp > 0) ? packRp : null,
+      );
+      if (validFoodId != null) {
+        await repo.upsertDefaultPortion(
+          validFoodId,
+          label: '1 pcs',
+          grams: gPerPc,
+        );
+        if (packRp != null && packRp > 0) {
+          final perPcRp = (packRp / total).round().clamp(100, 999999);
+          await repo.saveFoodPrice(
+            FoodPriceRange(
+              foodId: validFoodId,
+              priceMinRp: perPcRp,
+              priceMaxRp: perPcRp,
+              perGrams: gPerPc,
+            ),
+          );
+        }
+      }
+    } else if (validFoodId != null) {
+      final mn = _intOpt(minRpC);
+      if (mn != null && mn > 0) {
+        final mx = _intOpt(maxRpC) ?? mn;
+        final perG = (_dblOpt(perGramsC) ?? 100.0).clamp(1.0, 5000.0);
+        await repo.saveFoodPrice(
+          FoodPriceRange(
+            foodId: validFoodId,
+            priceMinRp: mn,
+            priceMaxRp: mx >= mn ? mx : mn,
+            perGrams: perG,
+          ),
+        );
+      }
+    }
+  }
+
+  void dispose() {
+    minRpC.dispose();
+    maxRpC.dispose();
+    perGramsC.dispose();
+    packPriceC.dispose();
+    totalPiecesC.dispose();
+    piecesLeftC.dispose();
+    gramsPerPieceC.dispose();
+  }
+}
+
+/// Reusable UI block for manual Rupiah price range OR bought-by-pieces pack tracking.
+class FoodPricingSection extends StatefulWidget {
+  const FoodPricingSection({
+    super.key,
+    required this.controller,
+    this.onChanged,
+  });
+
+  final FoodPricingFormController controller;
+  final VoidCallback? onChanged;
+
+  @override
+  State<FoodPricingSection> createState() => _FoodPricingSectionState();
+}
+
+class _FoodPricingSectionState extends State<FoodPricingSection> {
+  Widget _miniField(String label, TextEditingController c) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: RemahColors.onSurface10,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: TextField(
+        controller: c,
+        onChanged: (_) {
+          widget.controller.userTouched = true;
+          setState(() {});
+          widget.onChanged?.call();
+        },
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        style: RemahTypography.bodyStrong.copyWith(fontSize: 13.5),
+        cursorColor: RemahColors.accent,
+        decoration: InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          labelText: label,
+          labelStyle: RemahTypography.caption.copyWith(fontSize: 11),
+        ),
+      ),
+    );
+  }
+
+  Widget _modeChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          decoration: BoxDecoration(
+            color: selected ? RemahColors.accent : RemahColors.onSurface10,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: RemahTypography.caption.copyWith(
+              color: selected ? RemahColors.text : RemahColors.onSurface,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final packRp =
+        int.tryParse(c.packPriceC.text.trim().replaceAll(RegExp(r'[^0-9]'), ''));
+    final totalPcs = double.tryParse(c.totalPiecesC.text.trim()) ?? 0;
+    final perPcRp = (packRp != null && packRp > 0 && totalPcs > 0)
+        ? (packRp / totalPcs).round()
+        : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Price & Piece Pack (optional · Rupiah)',
+          style: RemahTypography.caption,
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            _modeChip(
+              label: 'Price range (Rp)',
+              selected: !c.isBoughtByPieces,
+              onTap: () {
+                setState(() {
+                  c.isBoughtByPieces = false;
+                  c.userTouched = true;
+                });
+                widget.onChanged?.call();
+              },
+            ),
+            const SizedBox(width: 8),
+            _modeChip(
+              label: 'Bought by pieces / pack',
+              selected: c.isBoughtByPieces,
+              onTap: () {
+                setState(() {
+                  c.isBoughtByPieces = true;
+                  c.userTouched = true;
+                });
+                widget.onChanged?.call();
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (!c.isBoughtByPieces)
+          Row(
+            children: [
+              Expanded(child: _miniField('Min Rp', c.minRpC)),
+              const SizedBox(width: 6),
+              Expanded(child: _miniField('Max Rp', c.maxRpC)),
+              const SizedBox(width: 6),
+              Expanded(child: _miniField('Per grams (g)', c.perGramsC)),
+            ],
+          )
+        else ...[
+          Row(
+            children: [
+              Expanded(child: _miniField('Pack price (Rp)', c.packPriceC)),
+              const SizedBox(width: 6),
+              Expanded(child: _miniField('Grams / pc (g)', c.gramsPerPieceC)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(child: _miniField('Pcs in pack', c.totalPiecesC)),
+              const SizedBox(width: 6),
+              Expanded(child: _miniField('Pcs left now', c.piecesLeftC)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            perPcRp != null
+                ? '~Rp $perPcRp / pc · Synced to Pantry stock (Rp 0 extra cash when planning)'
+                : 'Synced to Pantry stock — counts down automatically as you eat',
+            style: RemahTypography.caption.copyWith(
+              color: RemahColors.accent,
+              fontSize: 11,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// Screen 10: "Want something specific?" bottom sheet for vague food names.
 /// Returns `true` for Yes (show variants), `false` for No (use generic), `null` if dismissed.
 Future<bool?> showVagueFoodSheet(
@@ -660,6 +964,7 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
   );
   late final TextEditingController _noteC =
       TextEditingController(text: widget.result.benefitNote ?? '');
+  final FoodPricingFormController _pricingC = FoodPricingFormController();
 
   bool _showAdvanced = false;
   bool _syncing = false;
@@ -678,6 +983,10 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
     final initialQty = initialG / _pieceGrams;
     _gramsC = TextEditingController(text: _fmtNum(initialG));
     _qtyC = TextEditingController(text: _fmtNum(initialQty));
+    _pricingC.prefillEstimated(
+      foodName: widget.result.name,
+      defaultPortionGrams: widget.result.defaultPortionGrams,
+    );
   }
 
   @override
@@ -690,6 +999,7 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
     _proteinC.dispose();
     _fatC.dispose();
     _noteC.dispose();
+    _pricingC.dispose();
     super.dispose();
   }
 
@@ -759,8 +1069,20 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
         defaultPortionGrams: widget.result.defaultPortionGrams,
       );
     }
+    if (savedFoodId != null || _pricingC.isBoughtByPieces) {
+      await _pricingC.persistForFood(
+        repo: widget.repo,
+        foodId: savedFoodId,
+        foodName: name,
+      );
+    }
 
-    final pieceGrams = widget.result.defaultPortionGrams;
+    final customPieceG = _pricingC.isBoughtByPieces
+        ? double.tryParse(_pricingC.gramsPerPieceC.text.trim())
+        : null;
+    final pieceGrams = (customPieceG != null && customPieceG > 0)
+        ? customPieceG
+        : widget.result.defaultPortionGrams;
     String? computedPortionLabel = widget.result.defaultPortionLabel;
     if (pieceGrams != null && pieceGrams > 0) {
       final pcs = grams / pieceGrams;
@@ -969,6 +1291,8 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
               const SizedBox(height: 8),
               _field('Benefit note', _noteC, isText: true),
             ],
+            const SizedBox(height: 12),
+            FoodPricingSection(controller: _pricingC),
             const SizedBox(height: 16),
             RemahPrimaryButton(
               label: 'Confirm & add to Diary',
@@ -1015,6 +1339,7 @@ class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
   late final TextEditingController _proteinC;
   late final TextEditingController _fatC;
   late final TextEditingController _noteC;
+  final FoodPricingFormController _pricingC = FoodPricingFormController();
 
   double _pieceGrams = 100.0;
   String? _basePortionLabel;
@@ -1060,6 +1385,10 @@ class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
       text: item.fat != null ? (item.fat! * factor).toStringAsFixed(1) : '',
     );
     _noteC = TextEditingController();
+    _pricingC.prefillEstimated(
+      foodName: item.name,
+      defaultPortionGrams: _pieceGrams,
+    );
 
     _loadLinkedFoodMeta();
   }
@@ -1071,6 +1400,12 @@ class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
           ..where((t) => t.id.equals(foodId)))
         .getSingleOrNull();
     final portions = await widget.repo.getPortions(foodId);
+    await _pricingC.loadExisting(
+      widget.repo,
+      foodId,
+      fallbackPieceGrams:
+          portions.isNotEmpty ? portions.first.grams : _pieceGrams,
+    );
     if (!mounted) return;
     setState(() {
       if (food?.benefitNote != null) {
@@ -1097,6 +1432,7 @@ class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
     _proteinC.dispose();
     _fatC.dispose();
     _noteC.dispose();
+    _pricingC.dispose();
     super.dispose();
   }
 
@@ -1161,6 +1497,14 @@ class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
       benefitNote: _noteC.text.trim().isEmpty ? null : _noteC.text.trim(),
       updateSavedFoodGlobally: _updateGlobally,
     );
+    if (widget.item.foodId != null &&
+        (_pricingC.userTouched || _pricingC.isBoughtByPieces)) {
+      await _pricingC.persistForFood(
+        repo: widget.repo,
+        foodId: widget.item.foodId,
+        foodName: name,
+      );
+    }
     if (!mounted) return;
     Navigator.of(context).pop(true);
   }
@@ -1349,6 +1693,10 @@ class _EditDiaryItemBodyState extends State<_EditDiaryItemBody> {
                 ),
               ],
             ],
+            if (widget.item.foodId != null || _pricingC.isBoughtByPieces) ...[
+              const SizedBox(height: 12),
+              FoodPricingSection(controller: _pricingC),
+            ],
             const SizedBox(height: 16),
             RemahPrimaryButton(
               label: 'Save changes',
@@ -1410,7 +1758,17 @@ class _UnknownFoodBodyState extends State<_UnknownFoodBody> {
   final _proteinC = TextEditingController();
   final _fatC = TextEditingController();
   final _noteC = TextEditingController();
+  final FoodPricingFormController _pricingC = FoodPricingFormController();
   bool _manualMode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pricingC.prefillEstimated(
+      foodName: widget.query,
+      defaultPortionGrams: widget.parsedGrams,
+    );
+  }
 
   @override
   void dispose() {
@@ -1421,6 +1779,7 @@ class _UnknownFoodBodyState extends State<_UnknownFoodBody> {
     _proteinC.dispose();
     _fatC.dispose();
     _noteC.dispose();
+    _pricingC.dispose();
     super.dispose();
   }
 
@@ -1446,6 +1805,11 @@ class _UnknownFoodBodyState extends State<_UnknownFoodBody> {
       proteinPer100g: protein100,
       fatPer100g: fat100,
       benefitNote: _noteC.text.trim().isEmpty ? null : _noteC.text.trim(),
+    );
+    await _pricingC.persistForFood(
+      repo: widget.repo,
+      foodId: id,
+      foodName: name,
     );
 
     final factor = grams / 100.0;
@@ -1535,6 +1899,8 @@ class _UnknownFoodBodyState extends State<_UnknownFoodBody> {
               ),
               const SizedBox(height: 8),
               _field('Short benefit note (optional)', _noteC, isText: true),
+              const SizedBox(height: 10),
+              FoodPricingSection(controller: _pricingC),
               const SizedBox(height: 16),
               RemahPrimaryButton(
                 label: 'Save & add to Diary',
