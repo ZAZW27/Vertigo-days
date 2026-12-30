@@ -1142,33 +1142,51 @@ class _DiaryScreenState extends State<DiaryScreen>
       barrierColor: Colors.black54,
       transitionDuration: const Duration(milliseconds: 260),
       pageBuilder: (dialogCtx, _, _) {
-        final screenWidth = MediaQuery.of(dialogCtx).size.width;
-        return Align(
-          alignment: Alignment.centerRight,
-          child: GestureDetector(
-            onHorizontalDragEnd: (details) {
-              if ((details.primaryVelocity ?? 0) > 260) {
-                Navigator.of(dialogCtx).pop();
-              }
-            },
-            child: SafeArea(
-              child: SizedBox(
-                width: screenWidth * 0.90,
-                height: double.infinity,
-                child: Material(
-                  color: RemahColors.bg,
-                  borderRadius: const BorderRadius.horizontal(
-                    left: Radius.circular(24),
+        final screenSize = MediaQuery.of(dialogCtx).size;
+        final panelWidth = (screenSize.width * 0.78).clamp(0.0, 300.0);
+        final maxPanelHeight = screenSize.height * 0.80;
+        return SafeArea(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: GestureDetector(
+              onHorizontalDragEnd: (details) {
+                if ((details.primaryVelocity ?? 0) > 260) {
+                  Navigator.of(dialogCtx).pop();
+                }
+              },
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: panelWidth,
+                  minWidth: panelWidth,
+                  maxHeight: maxPanelHeight,
+                ),
+                child: Container(
+                  key: const ValueKey('today_plan_panel_surface'),
+                  decoration: BoxDecoration(
+                    color: RemahColors.surface.withValues(alpha: 0.94),
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.circular(22),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.24),
+                        blurRadius: 14,
+                        offset: const Offset(-3, 4),
+                      ),
+                    ],
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                    child: DayPlanCard(
-                      key: const ValueKey('today_plan_panel_card'),
-                      repo: _repo,
-                      date: _todayClean,
-                      locked: false,
-                      onChanged: _loadAll,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: SingleChildScrollView(
+                      child: DayPlanCard(
+                        key: const ValueKey('today_plan_panel_card'),
+                        repo: _repo,
+                        date: _todayClean,
+                        locked: false,
+                        isPanel: true,
+                        onChanged: _loadAll,
+                      ),
                     ),
                   ),
                 ),

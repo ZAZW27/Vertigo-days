@@ -2114,6 +2114,151 @@ void main() {
       expect(smallPos.maxScrollExtent, greaterThanOrEqualTo(snapRange - 1.0));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+        'Diary DayPlanCard uses isPanel=false while Today slide-in panel uses isPanel=true and fits small screen with large font',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async => tester.runAsync(db.close));
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final tomorrow = today.add(const Duration(days: 1));
+      final yesterday = today.subtract(const Duration(days: 1));
+
+      final todayKey = DateFormat('yyyy-MM-dd').format(today);
+
+      await tester.runAsync(() async {
+        await seedStarterFoodsIfEmpty(db);
+        final repo = VertigoRepository(db);
+        final foods = await repo.getAllFoods();
+        await repo.addPlannedMealItems(
+          entryDate: todayKey,
+          slot: 'Morning',
+          items: [
+            PendingFoodDraft.fromFood(
+              foods.first,
+              grams: 120,
+            ),
+            const PendingFoodDraft(
+              name: 'Very Long Indonesian Breakfast Name With Extra Toppings',
+              grams: 150,
+              kcal: 240,
+              carbs: 28,
+              protein: 14,
+              fat: 8,
+            ),
+          ],
+        );
+        final exItems = MealPlanEngine.autoGenerateExercisePlan(
+          targetBurnKcal: 200,
+          bodyWeightKg: 70,
+        ).take(1).toList();
+        await repo.addPlannedExercises(
+          entryDate: todayKey,
+          items: exItems,
+        );
+      });
+
+      // 1. Future day in Diary -> DayPlanCard has isPanel == false and uses RemahSurfaceCard
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(
+              key: const ValueKey('panel_mode_future'),
+              db: db,
+              initialDate: tomorrow,
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      final futureCardFinder = find.byType(DayPlanCard);
+      expect(futureCardFinder, findsOneWidget);
+      expect(tester.widget<DayPlanCard>(futureCardFinder).isPanel, isFalse);
+      expect(
+        find.descendant(
+          of: futureCardFinder,
+          matching: find.byType(RemahSurfaceCard),
+        ),
+        findsOneWidget,
+      );
+
+      // 2. Past day in Diary -> DayPlanCard also has isPanel == false
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            backgroundColor: RemahColors.bg,
+            body: DiaryScreen(
+              key: const ValueKey('panel_mode_past'),
+              db: db,
+              initialDate: yesterday,
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      final pastCardFinder = find.byType(DayPlanCard);
+      expect(pastCardFinder, findsOneWidget);
+      expect(tester.widget<DayPlanCard>(pastCardFinder).isPanel, isFalse);
+
+      // 3. Slide-in Today panel on a small screen (320x640) with 1.35x font -> isPanel == true, no inner RemahSurfaceCard, width <= 300, zero overflow
+      tester.view.physicalSize = const Size(320, 640);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            textScaler: TextScaler.linear(1.35),
+          ),
+          child: MaterialApp(
+            theme: buildRemahTheme(),
+            home: Scaffold(
+              backgroundColor: RemahColors.bg,
+              body: DiaryScreen(
+                key: const ValueKey('panel_mode_today_small'),
+                db: db,
+                initialDate: today,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('today_plan_pen_tab')));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pumpAndSettle();
+
+      final panelCardFinder = find.byKey(const ValueKey('today_plan_panel_card'));
+      expect(panelCardFinder, findsOneWidget);
+      expect(tester.widget<DayPlanCard>(panelCardFinder).isPanel, isTrue);
+      expect(
+        find.descendant(
+          of: panelCardFinder,
+          matching: find.byType(RemahSurfaceCard),
+        ),
+        findsNothing,
+      );
+      final panelBox = tester.getRect(panelCardFinder);
+      expect(panelBox.width, lessThanOrEqualTo(300.0));
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

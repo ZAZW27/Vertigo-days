@@ -21,6 +21,7 @@ class DayPlanCard extends StatefulWidget {
     this.onToggleLock,
     this.onChanged,
     this.refreshToken = 0,
+    this.isPanel = false,
   });
 
   final VertigoRepository repo;
@@ -30,6 +31,7 @@ class DayPlanCard extends StatefulWidget {
   final VoidCallback? onToggleLock;
   final VoidCallback? onChanged;
   final int refreshToken;
+  final bool isPanel;
 
   @override
   State<DayPlanCard> createState() => _DayPlanCardState();
@@ -270,11 +272,14 @@ class _DayPlanCardState extends State<DayPlanCard> {
         : '';
 
     final controlOpacity = locked ? 0.42 : 1.0;
+    final isPanel = widget.isPanel;
+    final blockBg =
+        isPanel ? const Color(0xFF5A6A55) : RemahColors.onSurface10;
 
-    return RemahSurfaceCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -425,66 +430,134 @@ class _DayPlanCardState extends State<DayPlanCard> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: RemahColors.onSurface10,
+                  color: blockBg,
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${slot.label} · ${slot.mealType}${slotKcal > 0 ? " ($slotKcal kcal)" : ""}',
-                            style: RemahTypography.bodyStrong
-                                .copyWith(fontSize: 13.5),
-                          ),
+                    if (isPanel)
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 4,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              '${slot.label} · ${slot.mealType}${slotKcal > 0 ? " ($slotKcal kcal)" : ""}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: RemahTypography.bodyStrong
+                                  .copyWith(fontSize: 13.5),
+                            ),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (entry != null && entry.items.isNotEmpty)
+                                  Opacity(
+                                    opacity: controlOpacity,
+                                    child: GestureDetector(
+                                      onTap: locked
+                                          ? null
+                                          : () => _runGuarded(() async {
+                                                await widget.repo
+                                                    .setPlannedSlotCompleted(
+                                                  entry.entry.id,
+                                                  !allSlotDone,
+                                                );
+                                                HapticFeedback.selectionClick();
+                                                await _reloadAndNotify();
+                                              }),
+                                      child: Text(
+                                        allSlotDone ? 'Uncheck' : 'Check all',
+                                        style:
+                                            RemahTypography.caption.copyWith(
+                                          color: RemahColors.accent,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                Opacity(
+                                  opacity: controlOpacity,
+                                  child: GestureDetector(
+                                    onTap: locked
+                                        ? null
+                                        : () =>
+                                            _openSmartPlanModal(slot, kcalGoal),
+                                    child: Text(
+                                      '+ Add',
+                                      style: RemahTypography.caption.copyWith(
+                                        color: RemahColors.onSurface,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                        if (entry != null && entry.items.isNotEmpty) ...[
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${slot.label} · ${slot.mealType}${slotKcal > 0 ? " ($slotKcal kcal)" : ""}',
+                              style: RemahTypography.bodyStrong
+                                  .copyWith(fontSize: 13.5),
+                            ),
+                          ),
+                          if (entry != null && entry.items.isNotEmpty) ...[
+                            Opacity(
+                              opacity: controlOpacity,
+                              child: GestureDetector(
+                                onTap: locked
+                                    ? null
+                                    : () => _runGuarded(() async {
+                                          await widget.repo
+                                              .setPlannedSlotCompleted(
+                                            entry.entry.id,
+                                            !allSlotDone,
+                                          );
+                                          HapticFeedback.selectionClick();
+                                          await _reloadAndNotify();
+                                        }),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: Text(
+                                    allSlotDone ? 'Uncheck' : 'Check all',
+                                    style: RemahTypography.caption.copyWith(
+                                      color: RemahColors.accent,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                           Opacity(
                             opacity: controlOpacity,
                             child: GestureDetector(
                               onTap: locked
                                   ? null
-                                  : () => _runGuarded(() async {
-                                        await widget.repo
-                                            .setPlannedSlotCompleted(
-                                          entry.entry.id,
-                                          !allSlotDone,
-                                        );
-                                        HapticFeedback.selectionClick();
-                                        await _reloadAndNotify();
-                                      }),
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: Text(
-                                  allSlotDone ? 'Uncheck' : 'Check all',
-                                  style: RemahTypography.caption.copyWith(
-                                    color: RemahColors.accent,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  : () => _openSmartPlanModal(slot, kcalGoal),
+                              child: Text(
+                                '+ Add',
+                                style: RemahTypography.caption.copyWith(
+                                  color: RemahColors.onSurface,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
                           ),
                         ],
-                        Opacity(
-                          opacity: controlOpacity,
-                          child: GestureDetector(
-                            onTap: locked
-                                ? null
-                                : () => _openSmartPlanModal(slot, kcalGoal),
-                            child: Text(
-                              '+ Add',
-                              style: RemahTypography.caption.copyWith(
-                                color: RemahColors.onSurface,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
                     if (entry != null && entry.items.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       ...List.generate(entry.items.length, (pIdx) {
@@ -524,8 +597,72 @@ class _DayPlanCardState extends State<DayPlanCard> {
                                   ),
                                 ),
                               ),
-                              Expanded(
-                                child: GestureDetector(
+                              if (isPanel)
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: locked
+                                        ? null
+                                        : () => _editPlannedItems(
+                                              entry.items,
+                                              initialIndex: pIdx,
+                                            ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: RemahTypography.body.copyWith(
+                                            color: isDone
+                                                ? RemahColors.onSurface72
+                                                : RemahColors.onSurface,
+                                            fontSize: 13,
+                                            decoration: isDone
+                                                ? TextDecoration.lineThrough
+                                                : null,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${item.grams?.round() ?? 100}g · ${item.kcal?.round() ?? 0} kcal',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style:
+                                              RemahTypography.caption.copyWith(
+                                            color: isDone
+                                                ? RemahColors.accent
+                                                : RemahColors.onSurface72,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              else ...[
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: locked
+                                        ? null
+                                        : () => _editPlannedItems(
+                                              entry.items,
+                                              initialIndex: pIdx,
+                                            ),
+                                    child: Text(
+                                      item.name,
+                                      style: RemahTypography.body.copyWith(
+                                        color: isDone
+                                            ? RemahColors.onSurface72
+                                            : RemahColors.onSurface,
+                                        fontSize: 13,
+                                        decoration: isDone
+                                            ? TextDecoration.lineThrough
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                GestureDetector(
                                   onTap: locked
                                       ? null
                                       : () => _editPlannedItems(
@@ -533,35 +670,15 @@ class _DayPlanCardState extends State<DayPlanCard> {
                                             initialIndex: pIdx,
                                           ),
                                   child: Text(
-                                    item.name,
-                                    style: RemahTypography.body.copyWith(
+                                    '${item.portionLabel != null ? "${item.portionLabel} · " : ""}${item.grams?.round() ?? 100}g · ${item.kcal?.round() ?? 0} kcal',
+                                    style: RemahTypography.caption.copyWith(
                                       color: isDone
-                                          ? RemahColors.onSurface72
-                                          : RemahColors.onSurface,
-                                      fontSize: 13,
-                                      decoration: isDone
-                                          ? TextDecoration.lineThrough
-                                          : null,
+                                          ? RemahColors.accent
+                                          : RemahColors.onSurface72,
                                     ),
                                   ),
                                 ),
-                              ),
-                              GestureDetector(
-                                onTap: locked
-                                    ? null
-                                    : () => _editPlannedItems(
-                                          entry.items,
-                                          initialIndex: pIdx,
-                                        ),
-                                child: Text(
-                                  '${item.portionLabel != null ? "${item.portionLabel} · " : ""}${item.grams?.round() ?? 100}g · ${item.kcal?.round() ?? 0} kcal',
-                                  style: RemahTypography.caption.copyWith(
-                                    color: isDone
-                                        ? RemahColors.accent
-                                        : RemahColors.onSurface72,
-                                  ),
-                                ),
-                              ),
+                              ],
                               const SizedBox(width: 6),
                               Opacity(
                                 opacity: controlOpacity,
@@ -594,7 +711,7 @@ class _DayPlanCardState extends State<DayPlanCard> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: RemahColors.onSurface10,
+                color: blockBg,
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Column(
@@ -674,31 +791,68 @@ class _DayPlanCardState extends State<DayPlanCard> {
                                 ),
                               ),
                             ),
-                            Expanded(
-                              child: Text(
-                                '${ex.exerciseName} · ${ex.subtitle}',
-                                style: RemahTypography.body.copyWith(
-                                  color: ex.isCompleted
-                                      ? RemahColors.onSurface72
-                                      : RemahColors.onSurface,
-                                  fontSize: 13,
-                                  decoration: ex.isCompleted
-                                      ? TextDecoration.lineThrough
-                                      : null,
+                            if (isPanel)
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${ex.exerciseName} · ${ex.subtitle}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: RemahTypography.body.copyWith(
+                                        color: ex.isCompleted
+                                            ? RemahColors.onSurface72
+                                            : RemahColors.onSurface,
+                                        fontSize: 13,
+                                        decoration: ex.isCompleted
+                                            ? TextDecoration.lineThrough
+                                            : null,
+                                      ),
+                                    ),
+                                    Text(
+                                      '-${ex.estimatedKcal.round()} kcal',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: RemahTypography.caption.copyWith(
+                                        color: ex.isCompleted
+                                            ? RemahColors.accent
+                                            : RemahColors.onSurface72,
+                                        fontWeight: ex.isCompleted
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else ...[
+                              Expanded(
+                                child: Text(
+                                  '${ex.exerciseName} · ${ex.subtitle}',
+                                  style: RemahTypography.body.copyWith(
+                                    color: ex.isCompleted
+                                        ? RemahColors.onSurface72
+                                        : RemahColors.onSurface,
+                                    fontSize: 13,
+                                    decoration: ex.isCompleted
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Text(
-                              '-${ex.estimatedKcal.round()} kcal',
-                              style: RemahTypography.caption.copyWith(
-                                color: ex.isCompleted
-                                    ? RemahColors.accent
-                                    : RemahColors.onSurface72,
-                                fontWeight: ex.isCompleted
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                              Text(
+                                '-${ex.estimatedKcal.round()} kcal',
+                                style: RemahTypography.caption.copyWith(
+                                  color: ex.isCompleted
+                                      ? RemahColors.accent
+                                      : RemahColors.onSurface72,
+                                  fontWeight: ex.isCompleted
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
                               ),
-                            ),
+                            ],
                             const SizedBox(width: 6),
                             Opacity(
                               opacity: controlOpacity,
@@ -727,7 +881,14 @@ class _DayPlanCardState extends State<DayPlanCard> {
             ),
           ],
         ],
-      ),
-    );
+      );
+
+    if (isPanel) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+        child: content,
+      );
+    }
+    return RemahSurfaceCard(child: content);
   }
 }
