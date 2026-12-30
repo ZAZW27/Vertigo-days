@@ -55,7 +55,7 @@ class RemahPageHeader extends StatelessWidget {
           if (showBack) ...[
             RemahTapScale(
               onTap: () => Navigator.of(context).maybePop(),
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.all(4),
                 child: Icon(
                   Icons.chevron_left_rounded,
@@ -178,7 +178,7 @@ class RemahPrimaryButton extends StatelessWidget {
             onPressed: onPressed,
             style: ElevatedButton.styleFrom(
               backgroundColor: RemahColors.accent,
-              foregroundColor: RemahColors.text,
+              foregroundColor: RemahColors.onAccent,
               disabledBackgroundColor: RemahColors.onSurface14,
               disabledForegroundColor: RemahColors.onSurface40,
               elevation: 0,

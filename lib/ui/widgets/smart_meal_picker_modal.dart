@@ -1602,7 +1602,7 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
       constraints: BoxConstraints(
         maxHeight: MediaQuery.of(context).size.height * 0.88,
       ),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: RemahColors.bg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -1753,7 +1753,7 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.account_balance_wallet_outlined,
                               size: 14,
                               color: RemahColors.text,
@@ -1995,7 +1995,7 @@ class _SmartMealPickerModalState extends State<_SmartMealPickerModal> {
                                   widget.onMutated?.call();
                                   await _refreshPlanned();
                                 },
-                                child: const Icon(
+                                child: Icon(
                                   Icons.close_rounded,
                                   size: 14,
                                   color: RemahColors.text,

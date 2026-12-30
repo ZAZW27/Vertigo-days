@@ -106,7 +106,7 @@ class _ApiKeyTutorialModalState extends State<_ApiKeyTutorialModal> {
       constraints: BoxConstraints(
         maxHeight: MediaQuery.of(context).size.height * 0.84,
       ),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: RemahColors.surface,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),

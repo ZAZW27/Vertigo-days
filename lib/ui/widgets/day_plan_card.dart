@@ -392,7 +392,7 @@ class _DayPlanCardState extends State<DayPlanCard> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.auto_awesome_rounded,
                                 size: 13,
                                 color: RemahColors.text,

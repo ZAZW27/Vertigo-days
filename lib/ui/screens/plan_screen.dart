@@ -277,7 +277,7 @@ class _PlanScreenState extends State<PlanScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.auto_awesome_rounded,
                           size: 13,
                           color: RemahColors.text,
@@ -822,7 +822,7 @@ class _PlanScreenState extends State<PlanScreen> {
                                       color: RemahColors.accent,
                                       shape: BoxShape.circle,
                                     ),
-                                    child: const Icon(
+                                    child: Icon(
                                       Icons.remove_rounded,
                                       size: 16,
                                       color: RemahColors.text,
@@ -845,7 +845,7 @@ class _PlanScreenState extends State<PlanScreen> {
                                       color: RemahColors.accent,
                                       shape: BoxShape.circle,
                                     ),
-                                    child: const Icon(
+                                    child: Icon(
                                       Icons.add_rounded,
                                       size: 16,
                                       color: RemahColors.text,

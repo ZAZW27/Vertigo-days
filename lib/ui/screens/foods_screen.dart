@@ -104,7 +104,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
                 color: RemahColors.accent,
                 borderRadius: BorderRadius.circular(18),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.add_rounded,
                 size: 20,
                 color: RemahColors.text,
@@ -151,7 +151,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.restaurant_menu_rounded,
                 size: 40,
                 color: RemahColors.text48,
@@ -210,7 +210,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
             '$kcal$priceHint',
             style: RemahTypography.label.copyWith(color: RemahColors.text64),
           ),
-          trailing: const Icon(
+          trailing: Icon(
             Icons.chevron_right_rounded,
             color: RemahColors.text64,
           ),
@@ -237,7 +237,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.star_outline_rounded,
                 size: 40,
                 color: RemahColors.text48,
@@ -283,7 +283,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
                 : 'Favorite',
             style: RemahTypography.label.copyWith(color: RemahColors.text64),
           ),
-          trailing: const Icon(
+          trailing: Icon(
             Icons.chevron_right_rounded,
             color: RemahColors.text64,
           ),

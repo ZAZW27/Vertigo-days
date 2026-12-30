@@ -384,7 +384,7 @@ class _ExercisePickerSheetState extends State<_ExercisePickerSheet> {
       constraints: BoxConstraints(
         maxHeight: MediaQuery.of(context).size.height * 0.86,
       ),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: RemahColors.bg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -428,7 +428,7 @@ class _ExercisePickerSheetState extends State<_ExercisePickerSheet> {
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.close_rounded,
                         color: RemahColors.text,
                       ),

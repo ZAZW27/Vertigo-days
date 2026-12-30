@@ -149,7 +149,7 @@ class _WeightScreenState extends State<WeightScreen> {
                 color: RemahColors.accent,
                 borderRadius: BorderRadius.circular(18),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.add_rounded,
                 size: 20,
                 color: RemahColors.text,
@@ -314,7 +314,7 @@ class _WeightScreenState extends State<WeightScreen> {
                         color: RemahColors.accent,
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.delete_outline_rounded,
                         color: RemahColors.text,
                       ),
@@ -344,7 +344,7 @@ class _WeightScreenState extends State<WeightScreen> {
                           ),
                           trailing: IconButton(
                             onPressed: () => _openAddOrEditWeight(existing: w),
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.edit_outlined,
                               size: 18,
                               color: RemahColors.text64,

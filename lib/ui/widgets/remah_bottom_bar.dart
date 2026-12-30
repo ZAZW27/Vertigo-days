@@ -101,7 +101,7 @@ class _NavItem extends StatelessWidget {
               child: Icon(
                 icon,
                 size: 22,
-                color: active ? RemahColors.text : RemahColors.onSurface72,
+                color: active ? RemahColors.onAccent : RemahColors.onSurface72,
               ),
             ),
             const SizedBox(height: 4),

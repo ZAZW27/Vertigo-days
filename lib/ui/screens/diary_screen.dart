@@ -338,7 +338,7 @@ class _DiaryScreenState extends State<DiaryScreen>
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
+            colorScheme: ColorScheme.light(
               primary: RemahColors.accent,
               onPrimary: RemahColors.text,
               surface: RemahColors.bg,
@@ -1372,7 +1372,7 @@ class _DiaryScreenState extends State<DiaryScreen>
                         );
                       },
                       haptic: true,
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.all(8),
                         child: Icon(
                           Icons.bar_chart_rounded,
@@ -1380,15 +1380,24 @@ class _DiaryScreenState extends State<DiaryScreen>
                         ),
                       ),
                     ),
-                    secondaryAction: RemahTapScale(
-                      onTap: _openExercisePicker,
-                      haptic: true,
-                      child: const Padding(
-                        padding: EdgeInsets.all(8),
-                        child: ExerciseGlyph(
-                          kind: ExerciseIconKind.barbell,
-                          color: RemahColors.text,
-                          size: 22,
+                    secondaryAction: ValueListenableBuilder<bool>(
+                      valueListenable: AppThemeController.instance,
+                      builder: (context, isDark, _) => Tooltip(
+                        message: isDark ? 'Light mode' : 'Dark mode',
+                        child: RemahTapScale(
+                          key: const ValueKey('diary_dark_mode_toggle'),
+                          onTap: AppThemeController.instance.toggle,
+                          haptic: true,
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Icon(
+                              isDark
+                                  ? Icons.light_mode_rounded
+                                  : Icons.dark_mode_outlined,
+                              color: RemahColors.text,
+                              size: 22,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -1424,40 +1433,82 @@ class _DiaryScreenState extends State<DiaryScreen>
                 Positioned(
                   right: 0,
                   bottom: 8,
-                  child: GestureDetector(
-                    key: const ValueKey('today_plan_pen_tab'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _openTodayPlanPanel,
-                    child: SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(
-                          width: 28,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: RemahColors.accent,
-                            borderRadius: const BorderRadius.horizontal(
-                              left: Radius.circular(14),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.22),
-                                blurRadius: 6,
-                                offset: const Offset(-2, 2),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      GestureDetector(
+                        key: const ValueKey('diary_quick_workout_tab'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _openExercisePicker,
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Container(
+                              width: 28,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: const BorderRadius.horizontal(
+                                  left: Radius.circular(14),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.22),
+                                    blurRadius: 6,
+                                    offset: const Offset(-2, 2),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.edit_rounded,
-                            size: 16,
-                            color: RemahColors.text,
+                              alignment: Alignment.center,
+                              child: const ExerciseGlyph(
+                                kind: ExerciseIconKind.barbell,
+                                size: 17,
+                                color: RemahColors.onAccent,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 2),
+                      GestureDetector(
+                        key: const ValueKey('today_plan_pen_tab'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _openTodayPlanPanel,
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Container(
+                              width: 28,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: RemahColors.accent,
+                                borderRadius: const BorderRadius.horizontal(
+                                  left: Radius.circular(14),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.22),
+                                    blurRadius: 6,
+                                    offset: const Offset(-2, 2),
+                                  ),
+                                ],
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.edit_rounded,
+                                size: 16,
+                                color: RemahColors.onAccent,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 ],
@@ -1865,7 +1916,7 @@ class _DiaryScreenState extends State<DiaryScreen>
               child: const Icon(
                 Icons.add_rounded,
                 size: 18,
-                color: RemahColors.text,
+                color: RemahColors.onAccent,
               ),
             ),
           ),
@@ -2407,7 +2458,7 @@ class _DiaryScreenState extends State<DiaryScreen>
       padding: const EdgeInsets.symmetric(vertical: 22),
       child: Column(
         children: [
-          const Icon(
+          Icon(
             Icons.edit_note_rounded,
             size: 40,
             color: RemahColors.text48,
@@ -2510,7 +2561,7 @@ class _DiaryScreenState extends State<DiaryScreen>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.auto_awesome_rounded,
                           size: 13,
                           color: RemahColors.text,
@@ -2564,7 +2615,7 @@ class _DiaryScreenState extends State<DiaryScreen>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.calendar_today_rounded,
                         size: 13,
                         color: RemahColors.text,
@@ -2848,7 +2899,7 @@ class _DiaryScreenState extends State<DiaryScreen>
                         Icons.arrow_upward_rounded,
                         size: 22,
                         color: _hasText
-                            ? RemahColors.text
+                            ? RemahColors.onAccent
                             : RemahColors.onSurface40,
                       ),
               ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:remah/core/l10n/app_strings.dart';
+import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/core/ui/remah_motion.dart';
 import 'package:remah/data/db/app_database.dart';
 import 'package:remah/ui/screens/diary_screen.dart';
@@ -77,24 +78,30 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<AppLang>(
-      valueListenable: AppLanguageController.instance,
-      builder: (context, lang, _) {
-        return Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: RemahFadeSlideSwitcher(
-              direction: _tabDirection,
-              child: KeyedSubtree(
-                key: ValueKey(_activeTab),
-                child: _buildActiveScreen(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppThemeController.instance,
+      builder: (context, isDark, _) {
+        return ValueListenableBuilder<AppLang>(
+          valueListenable: AppLanguageController.instance,
+          builder: (context, lang, _) {
+            return Scaffold(
+              backgroundColor: RemahColors.bg,
+              body: SafeArea(
+                bottom: false,
+                child: RemahFadeSlideSwitcher(
+                  direction: _tabDirection,
+                  child: KeyedSubtree(
+                    key: ValueKey(_activeTab),
+                    child: _buildActiveScreen(),
+                  ),
+                ),
               ),
-            ),
-          ),
-          bottomNavigationBar: RemahBottomBar(
-            activeTab: _activeTab,
-            onSelect: _selectTab,
-          ),
+              bottomNavigationBar: RemahBottomBar(
+                activeTab: _activeTab,
+                onSelect: _selectTab,
+              ),
+            );
+          },
         );
       },
     );

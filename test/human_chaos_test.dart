@@ -2989,6 +2989,57 @@ void main() {
       );
       expect(find.byKey(const ValueKey('status_banner_retry_btn')), findsOneWidget);
     });
+
+    testWidgets(
+        'Dark mode toggle switches theme dynamically and white Quick Workout tab sits above gold Plan tab',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 917);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(() async => AppThemeController.instance.setDark(false));
+
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async => tester.runAsync(db.close));
+      await tester.runAsync(() => seedStarterFoodsIfEmpty(db));
+
+      await tester.pumpWidget(
+        RemahApp(db: db, skipOnboardingForTest: true),
+      );
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 160)));
+      await tester.pumpAndSettle();
+
+      // Starts in light mode
+      expect(AppThemeController.instance.isDark, isFalse);
+      expect(RemahColors.bg, RemahColors.lightBg);
+
+      // White Quick Workout tab sits directly above gold Plan pen tab on right edge
+      final workoutTab = find.byKey(const ValueKey('diary_quick_workout_tab'));
+      final planTab = find.byKey(const ValueKey('today_plan_pen_tab'));
+      expect(workoutTab, findsOneWidget);
+      expect(planTab, findsOneWidget);
+      final workoutRect = tester.getRect(workoutTab);
+      final planRect = tester.getRect(planTab);
+      expect(workoutRect.bottom, lessThanOrEqualTo(planRect.top));
+      expect(workoutRect.right, closeTo(planRect.right, 1.0));
+
+      // Tap Dark Mode toggle in top right -> switches dynamically to dark olive palette
+      final darkToggle = find.byKey(const ValueKey('diary_dark_mode_toggle'));
+      expect(darkToggle, findsOneWidget);
+      await tester.tap(darkToggle);
+      await tester.pumpAndSettle();
+
+      expect(AppThemeController.instance.isDark, isTrue);
+      expect(RemahColors.bg, RemahColors.darkBg);
+      expect(RemahColors.surface, RemahColors.darkSurface);
+
+      // Toggle back to light mode
+      await tester.tap(darkToggle);
+      await tester.pumpAndSettle();
+      expect(AppThemeController.instance.isDark, isFalse);
+      expect(RemahColors.bg, RemahColors.lightBg);
+    });
   });
 }
 

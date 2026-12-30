@@ -570,7 +570,7 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                                   ),
                                   Opacity(
                                     opacity: (1.0 - curvedT).clamp(0.0, 1.0),
-                                    child: const Icon(
+                                    child: Icon(
                                       Icons.keyboard_arrow_down_rounded,
                                       size: 16,
                                       color: RemahColors.text64,
@@ -742,7 +742,7 @@ class _CircularDayChip extends StatelessWidget {
               child: Container(
                 width: 3.5,
                 height: 3.5,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: RemahColors.text,
                   shape: BoxShape.circle,
                 ),

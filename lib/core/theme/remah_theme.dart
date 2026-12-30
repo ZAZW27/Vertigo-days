@@ -1,12 +1,90 @@
-import 'package:flutter/material.dart';
+import 'dart:io';
 
-/// Exact design tokens extracted from the approved Figma file (L3ADFWliUAk44N2GblPPVN).
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+/// Persisted light / dark theme controller (zero-reload dynamic switching).
+class AppThemeController extends ValueNotifier<bool> {
+  AppThemeController._() : super(false);
+
+  static final AppThemeController instance = AppThemeController._();
+
+  bool get isDark => value;
+
+  Future<File> _prefFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File(p.join(dir.path, 'vertigo_theme.txt'));
+  }
+
+  Future<void> load() async {
+    try {
+      final f = await _prefFile();
+      if (await f.exists()) {
+        final saved = (await f.readAsString()).trim() == 'dark';
+        if (saved != value) {
+          value = saved;
+        }
+      }
+      _applySystemUiOverlay(value);
+    } catch (_) {
+      // Safe fallback in headless tests
+    }
+  }
+
+  Future<void> toggle() => setDark(!value);
+
+  Future<void> setDark(bool dark) async {
+    if (value == dark) return;
+    value = dark;
+    _applySystemUiOverlay(dark);
+    try {
+      final f = await _prefFile();
+      await f.writeAsString(dark ? 'dark' : 'light');
+    } catch (_) {}
+  }
+
+  static void _applySystemUiOverlay(bool dark) {
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: dark ? RemahColors.darkBg : RemahColors.lightBg,
+        statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+        systemNavigationBarColor:
+            dark ? RemahColors.darkSurface : RemahColors.lightSurface,
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+    );
+  }
+}
+
+/// Exact design tokens extracted from the approved Figma file (L3ADFWliUAk44N2GblPPVN),
+/// with an olive-charcoal dark mode variant toggled via [AppThemeController].
 abstract final class RemahColors {
-  static const Color bg = Color(0xFFE9ECE1);
-  static const Color surface = Color(0xFF4B5A47);
-  static const Color text = Color(0xFF2E3A2D);
-  static const Color text64 = Color(0xB32E3A2D); // ~70% (#2e3a2db2 in Figma)
-  static const Color text48 = Color(0x7A2E3A2D);
+  static const Color lightBg = Color(0xFFE9ECE1);
+  static const Color darkBg = Color(0xFF1D2419);
+
+  static const Color lightSurface = Color(0xFF4B5A47);
+  static const Color darkSurface = Color(0xFF2C3728);
+
+  static const Color lightText = Color(0xFF2E3A2D);
+  static const Color darkText = Color(0xFFECE9D6);
+
+  static bool get _dark => AppThemeController.instance.isDark;
+
+  static Color get bg => _dark ? darkBg : lightBg;
+  static Color get surface => _dark ? darkSurface : lightSurface;
+  static Color get text => _dark ? darkText : lightText;
+  static Color get text64 =>
+      _dark ? const Color(0xB3ECE9D6) : const Color(0xB32E3A2D);
+  static Color get text48 =>
+      _dark ? const Color(0x7AECE9D6) : const Color(0x7A2E3A2D);
+  static Color get dayFill =>
+      _dark ? const Color(0xFF283324) : const Color(0xFFDEE0D8);
+
+  /// Always dark olive for high-contrast text/icons on gold [accent] surfaces.
+  static const Color onAccent = Color(0xFF2E3A2D);
+
   static const Color accent = Color(0xFFC7A74F);
   static const Color accent48 = Color(0x7AC7A74F);
   static const Color accent32 = Color(0x52C7A74F);
@@ -15,7 +93,6 @@ abstract final class RemahColors {
   static const Color onSurface40 = Color(0x66F1EDD8);
   static const Color onSurface14 = Color(0x24F1EDD8);
   static const Color onSurface10 = Color(0x1AF1EDD8);
-  static const Color dayFill = Color(0xFFDEE0D8);
 }
 
 abstract final class RemahSpacing {
@@ -41,29 +118,29 @@ abstract final class RemahTypography {
     color: RemahColors.onSurface,
   );
 
-  static const TextStyle title = TextStyle(
-    fontFamily: fontFamily,
-    fontWeight: FontWeight.w600,
-    fontSize: 18,
-    height: 24 / 18,
-    color: RemahColors.text,
-  );
+  static TextStyle get title => TextStyle(
+        fontFamily: fontFamily,
+        fontWeight: FontWeight.w600,
+        fontSize: 18,
+        height: 24 / 18,
+        color: RemahColors.text,
+      );
 
-  static const TextStyle number = TextStyle(
-    fontFamily: fontFamily,
-    fontWeight: FontWeight.w600,
-    fontSize: 17,
-    height: 22 / 17,
-    color: RemahColors.text,
-  );
+  static TextStyle get number => TextStyle(
+        fontFamily: fontFamily,
+        fontWeight: FontWeight.w600,
+        fontSize: 17,
+        height: 22 / 17,
+        color: RemahColors.text,
+      );
 
-  static const TextStyle body = TextStyle(
-    fontFamily: fontFamily,
-    fontWeight: FontWeight.w400,
-    fontSize: 15,
-    height: 22 / 15,
-    color: RemahColors.text,
-  );
+  static TextStyle get body => TextStyle(
+        fontFamily: fontFamily,
+        fontWeight: FontWeight.w400,
+        fontSize: 15,
+        height: 22 / 15,
+        color: RemahColors.text,
+      );
 
   static const TextStyle bodyStrong = TextStyle(
     fontFamily: fontFamily,
@@ -90,35 +167,50 @@ abstract final class RemahTypography {
   );
 }
 
-ThemeData buildRemahTheme() {
+ThemeData buildRemahTheme({bool? dark}) {
+  final isDark = dark ?? AppThemeController.instance.isDark;
+  final bg = isDark ? RemahColors.darkBg : RemahColors.lightBg;
+  final surface = isDark ? RemahColors.darkSurface : RemahColors.lightSurface;
+  final text = isDark ? RemahColors.darkText : RemahColors.lightText;
+
   return ThemeData(
     useMaterial3: true,
+    brightness: isDark ? Brightness.dark : Brightness.light,
     fontFamily: RemahTypography.fontFamily,
-    scaffoldBackgroundColor: RemahColors.bg,
-    colorScheme: const ColorScheme.light(
-      primary: RemahColors.accent,
-      onPrimary: RemahColors.text,
-      surface: RemahColors.bg,
-      onSurface: RemahColors.text,
-      secondary: RemahColors.surface,
-      onSecondary: RemahColors.onSurface,
-    ),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: RemahColors.bg,
-      foregroundColor: RemahColors.text,
+    scaffoldBackgroundColor: bg,
+    colorScheme: isDark
+        ? ColorScheme.dark(
+            primary: RemahColors.accent,
+            onPrimary: RemahColors.onAccent,
+            surface: bg,
+            onSurface: text,
+            secondary: surface,
+            onSecondary: RemahColors.onSurface,
+          )
+        : ColorScheme.light(
+            primary: RemahColors.accent,
+            onPrimary: RemahColors.onAccent,
+            surface: bg,
+            onSurface: text,
+            secondary: surface,
+            onSecondary: RemahColors.onSurface,
+          ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: bg,
+      foregroundColor: text,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
       titleTextStyle: RemahTypography.title,
     ),
-    dividerTheme: const DividerThemeData(
-      color: Color(0x1F2E3A2D),
+    dividerTheme: DividerThemeData(
+      color: isDark ? const Color(0x24ECE9D6) : const Color(0x1F2E3A2D),
       thickness: 1,
       space: 1,
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: RemahColors.surface,
-      shape: RoundedRectangleBorder(
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: surface,
+      shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
     ),

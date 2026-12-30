@@ -102,7 +102,7 @@ class _SummaryScreenState extends State<SummaryScreen> {
                     const SnackBar(content: Text('Summary copied to clipboard')),
                   );
                 },
-                icon: const Icon(Icons.share_outlined, color: RemahColors.text),
+                icon: Icon(Icons.share_outlined, color: RemahColors.text),
               ),
             ),
             Expanded(
@@ -118,7 +118,7 @@ class _SummaryScreenState extends State<SummaryScreen> {
                               _weekStart.subtract(const Duration(days: 7)));
                           _load();
                         },
-                        icon: const Icon(Icons.chevron_left_rounded,
+                        icon: Icon(Icons.chevron_left_rounded,
                             color: RemahColors.text),
                       ),
                       Text(
@@ -132,7 +132,7 @@ class _SummaryScreenState extends State<SummaryScreen> {
                               _weekStart.add(const Duration(days: 7)));
                           _load();
                         },
-                        icon: const Icon(Icons.chevron_right_rounded,
+                        icon: Icon(Icons.chevron_right_rounded,
                             color: RemahColors.text),
                       ),
                     ],

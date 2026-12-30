@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:remah/core/l10n/app_strings.dart';
 import 'package:remah/core/theme/remah_theme.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -8,16 +7,9 @@ import 'package:remah/data/repositories/vertigo_repository.dart';
 import 'package:remah/ui/screens/app_shell.dart';
 import 'package:remah/ui/screens/first_launch_screen.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: RemahColors.bg,
-      statusBarIconBrightness: Brightness.dark,
-      systemNavigationBarColor: RemahColors.surface,
-      systemNavigationBarIconBrightness: Brightness.light,
-    ),
-  );
+  await AppThemeController.instance.load();
   final db = AppDatabase();
   runApp(RemahApp(db: db));
 }
@@ -71,27 +63,34 @@ class _RemahAppState extends State<RemahApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<AppLang>(
-      valueListenable: AppLanguageController.instance,
-      builder: (context, lang, _) {
-        return MaterialApp(
-          title: 'Vertigo',
-          debugShowCheckedModeBanner: false,
-          theme: buildRemahTheme(),
-          home: !_ready
-              ? const Scaffold(
-                  body: Center(
-                    child: CircularProgressIndicator(color: RemahColors.accent),
-                  ),
-                )
-              : _showOnboarding
-                  ? FirstLaunchScreen(
-                      db: widget.db,
-                      isInitialFlow: true,
-                      onCompleted: () =>
-                          setState(() => _showOnboarding = false),
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppThemeController.instance,
+      builder: (context, isDark, _) {
+        return ValueListenableBuilder<AppLang>(
+          valueListenable: AppLanguageController.instance,
+          builder: (context, lang, _) {
+            return MaterialApp(
+              title: 'Vertigo',
+              debugShowCheckedModeBanner: false,
+              theme: buildRemahTheme(dark: isDark),
+              home: !_ready
+                  ? const Scaffold(
+                      body: Center(
+                        child: CircularProgressIndicator(
+                          color: RemahColors.accent,
+                        ),
+                      ),
                     )
-                  : AppShell(db: widget.db),
+                  : _showOnboarding
+                      ? FirstLaunchScreen(
+                          db: widget.db,
+                          isInitialFlow: true,
+                          onCompleted: () =>
+                              setState(() => _showOnboarding = false),
+                        )
+                      : AppShell(db: widget.db),
+            );
+          },
         );
       },
     );
