@@ -2779,13 +2779,9 @@ void main() {
           .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
       await tester.pumpAndSettle();
 
-      // Fits 320x640 at 1.4x font with zero overflow; AI button disabled when empty
+      // Fits 320x640 at 1.4x font with zero overflow; no AI shortcut button
       expect(tester.takeException(), isNull);
-      final aiBtnFinder = find.byKey(const ValueKey('diary_ai_send_btn'));
-      expect(aiBtnFinder, findsOneWidget);
-      await tester.tap(aiBtnFinder);
-      await tester.pump();
-      expect(aiCalls, 0);
+      expect(find.byKey(const ValueKey('diary_ai_send_btn')), findsNothing);
 
       // Switch to normal viewport for comfortable bottom sheet interaction
       tester.view.physicalSize = const Size(412, 917);
@@ -2846,8 +2842,10 @@ void main() {
       );
       expect(await tester.runAsync(() => repo.getEntriesForDate(todayKey)), isEmpty);
 
-      // Tap AI button -> skips saved foods, calls AI, opens Review with pack size 85g & AI estimate
-      await tester.tap(find.byKey(const ValueKey('diary_ai_send_btn')));
+      // Tap "Search 'indomie goreng' instead" in suggestions -> skips saved foods,
+      // calls AI, opens Review with pack size 85g & AI estimate
+      await tester
+          .tap(find.byKey(const ValueKey('suggestion_search_instead_row')));
       await tester
           .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pump();
@@ -2972,10 +2970,10 @@ void main() {
         findsNothing,
       );
 
-      // 2. No API key on AI button -> dismiss Unknown sheet -> keeps typed text and shows Retry banner
+      // 2. No API key on unknown food -> dismiss Unknown sheet -> keeps typed text and shows Retry banner
       await tester.enterText(find.byType(TextField), 'soto banjar 1 mangkuk');
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('diary_ai_send_btn')));
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
       await tester
           .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pump();

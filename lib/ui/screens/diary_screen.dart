@@ -2819,63 +2819,6 @@ class _DiaryScreenState extends State<DiaryScreen>
                 );
               },
             ),
-            Tooltip(
-              message: 'Ask AI (skip saved foods)',
-              child: RemahTapScale(
-                key: const ValueKey('diary_ai_send_btn'),
-                onTap: (_hasText && !_submitting)
-                    ? () => _submitInput(forceAi: true)
-                    : null,
-                haptic: true,
-                scale: 0.92,
-                child: AnimatedContainer(
-                  duration: RemahMotion.fast,
-                  curve: RemahMotion.easeOut,
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: (_hasText && !_submitting)
-                        ? RemahColors.onSurface14
-                        : RemahColors.onSurface10,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: (_hasText && !_submitting)
-                          ? RemahColors.accent
-                          : Colors.transparent,
-                    ),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  alignment: Alignment.center,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 14,
-                          color: (_hasText && !_submitting)
-                              ? RemahColors.accent
-                              : RemahColors.onSurface40,
-                        ),
-                        Text(
-                          'AI',
-                          style: RemahTypography.caption.copyWith(
-                            fontSize: 9.5,
-                            height: 1.0,
-                            fontWeight: FontWeight.w700,
-                            color: (_hasText && !_submitting)
-                                ? RemahColors.accent
-                                : RemahColors.onSurface40,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
             RemahTapScale(
               onTap: (_hasText && !_submitting) ? _submitInput : null,
               haptic: true,
