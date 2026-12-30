@@ -2780,15 +2780,15 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                 onTap: card.revertToOriginal,
                 child: Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: RemahColors.text.withValues(alpha: 0.13),
+                    color: RemahColors.onSurface14,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     'Reset',
                     style: RemahTypography.caption.copyWith(
-                      color: RemahColors.text,
+                      color: RemahColors.accent,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -3107,9 +3107,9 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
 
     final totalCards = _cards.length;
     final activeCard = _cards[_activeIndex];
-    final activeIsGold = activeCard.isDirty;
+    final activeEdited = activeCard.isDirty;
 
-    // Up to 3 inactive cards peek behind above the front card.
+    // Up to 3 inactive cards peek tightly behind above the front card (full width).
     final otherIndices = <int>[
       for (int step = 1; step < totalCards; step++)
         (_activeIndex + step) % totalCards,
@@ -3117,12 +3117,15 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
     final visibleBehind = otherIndices.take(3).toList();
     final extraHiddenCount =
         (totalCards - 1 - visibleBehind.length).clamp(0, 999);
-    final peekStep = keyboardOpen ? 22.0 : 32.0;
+    // Tight deck spacing: just enough height to read each food name, zero gaps.
+    final peekStep = keyboardOpen ? 24.0 : 30.0;
     final stackHeaderReserve = visibleBehind.length * peekStep;
 
-    final frontBg = activeIsGold ? RemahColors.accent : RemahColors.surface;
-    final handleColor = activeIsGold
-        ? RemahColors.text.withValues(alpha: 0.35)
+    final stripBg = activeEdited ? RemahColors.accent : RemahColors.surface;
+    final stripIconColor =
+        activeEdited ? RemahColors.text : RemahColors.onSurface72;
+    final handleColor = activeEdited
+        ? RemahColors.text.withValues(alpha: 0.72)
         : RemahColors.onSurface40;
 
     return PopScope(
@@ -3148,7 +3151,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                 ),
               ),
 
-              // 2. Stacked cards + front active card translating together on swipe-down
+              // 2. Tight full-width card deck + front active card
               Transform.translate(
                 offset: Offset(0, _dragOffsetY),
                 child: ConstrainedBox(
@@ -3157,34 +3160,39 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                     clipBehavior: Clip.none,
                     alignment: Alignment.bottomCenter,
                     children: [
-                      // Background stacked cards (deepest -> shallowest)
+                      // Tucked background cards (deepest -> shallowest), full width, no side insets
                       for (int d = visibleBehind.length; d >= 1; d--)
                         Builder(
                           builder: (context) {
                             final cardIdx = visibleBehind[d - 1];
                             final bgCard = _cards[cardIdx];
                             final isDeepest = d == visibleBehind.length;
-                            final baseCol = bgCard.isDirty
-                                ? RemahColors.accent
-                                : RemahColors.surface;
-                            // Deeper cards are darker and slightly narrower
-                            final shadedCol = Color.lerp(
-                              baseCol,
-                              RemahColors.text,
-                              (d * 0.24).clamp(0.0, 0.72),
-                            )!;
+                            // Show depth with color only: deeper cards are progressively darker.
+                            // Edited tucked cards turn gold, slightly darker the deeper they are.
+                            final shadedCol = bgCard.isDirty
+                                ? Color.lerp(
+                                    RemahColors.accent,
+                                    const Color(0xFF6B551F),
+                                    (d * 0.14).clamp(0.0, 0.45),
+                                  )!
+                                : Color.lerp(
+                                    RemahColors.surface,
+                                    const Color(0xFF161D15),
+                                    (d * 0.22).clamp(0.0, 0.68),
+                                  )!;
                             final fgCol = bgCard.isDirty
                                 ? RemahColors.text
                                 : RemahColors.onSurface;
                             final topPos =
                                 (visibleBehind.length - d) * peekStep;
-                            final hInset = d * 11.0;
 
                             return Positioned(
                               top: topPos,
-                              left: hInset,
-                              right: hInset,
-                              height: peekStep + 26,
+                              left: 0,
+                              right: 0,
+                              // Overlap 22.5px beneath the next card's 22px rounded top corners so zero gaps exist,
+                              // while keeping center < peekStep so taps hit the visible peek strip cleanly.
+                              height: peekStep + 22.5,
                               child: GestureDetector(
                                 key: ValueKey(
                                     'stacked_bg_card_${bgCard.originalItem.id}'),
@@ -3198,85 +3206,107 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                   }
                                 },
                                 child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 240),
+                                  duration: const Duration(milliseconds: 220),
                                   curve: Curves.easeOutCubic,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 6,
-                                  ),
                                   decoration: BoxDecoration(
                                     color: shadedCol,
                                     borderRadius: const BorderRadius.vertical(
                                       top: Radius.circular(22),
                                     ),
-                                    border: Border(
-                                      top: BorderSide(
-                                        color: fgCol.withValues(alpha: 0.14),
-                                        width: 0.8,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.20),
+                                        blurRadius: 4,
+                                        offset: const Offset(0, -1),
                                       ),
+                                    ],
+                                    border: Border.all(
+                                      color: bgCard.isDirty
+                                          ? RemahColors.text
+                                              .withValues(alpha: 0.20)
+                                          : Colors.white
+                                              .withValues(alpha: 0.09),
+                                      width: 0.75,
                                     ),
                                   ),
-                                  alignment: Alignment.topLeft,
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          bgCard.displayTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: RemahTypography.bodyStrong
-                                              .copyWith(
-                                            fontSize: 12.5,
-                                            color:
-                                                fgCol.withValues(alpha: 0.90),
-                                          ),
-                                        ),
+                                  alignment: Alignment.topCenter,
+                                  child: SizedBox(
+                                    height: peekStep,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 18,
                                       ),
-                                      if (bgCard.isLookingUp) ...[
-                                        const SizedBox(width: 6),
-                                        SizedBox(
-                                          width: 12,
-                                          height: 12,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 1.8,
-                                            color: fgCol,
-                                          ),
-                                        ),
-                                      ],
-                                      if (isDeepest &&
-                                          extraHiddenCount > 0) ...[
-                                        const SizedBox(width: 6),
-                                        GestureDetector(
-                                          key: const ValueKey(
-                                              'stacked_plus_more_badge'),
-                                          onTap: _showAllCardsJumpPicker,
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 7,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: bgCard.isDirty
-                                                  ? RemahColors.text
-                                                  : RemahColors.accent,
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          Expanded(
                                             child: Text(
-                                              '+$extraHiddenCount',
-                                              style: RemahTypography.caption
+                                              bgCard.displayTitle,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: RemahTypography.bodyStrong
                                                   .copyWith(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12.8,
+                                                fontWeight: bgCard.isDirty
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w600,
                                                 color: bgCard.isDirty
-                                                    ? RemahColors.onSurface
-                                                    : RemahColors.text,
+                                                    ? RemahColors.text
+                                                    : fgCol.withValues(
+                                                        alpha: 0.93),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      ],
-                                    ],
+                                          if (bgCard.isLookingUp) ...[
+                                            const SizedBox(width: 6),
+                                            SizedBox(
+                                              width: 12,
+                                              height: 12,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 1.8,
+                                                color: fgCol,
+                                              ),
+                                            ),
+                                          ],
+                                          if (isDeepest &&
+                                              extraHiddenCount > 0) ...[
+                                            const SizedBox(width: 6),
+                                            GestureDetector(
+                                              key: const ValueKey(
+                                                  'stacked_plus_more_badge'),
+                                              onTap: _showAllCardsJumpPicker,
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: bgCard.isDirty
+                                                      ? RemahColors.text
+                                                      : RemahColors.accent,
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
+                                                ),
+                                                child: Text(
+                                                  '+$extraHiddenCount',
+                                                  style: RemahTypography.caption
+                                                      .copyWith(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: bgCard.isDirty
+                                                        ? RemahColors.onSurface
+                                                        : RemahColors.text,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -3284,17 +3314,34 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                           },
                         ),
 
-                      // Front Active Card (depth 0)
+                      // Front Active Card (always stays green; ONLY top strip turns gold when edited)
                       Padding(
                         padding: EdgeInsets.only(top: stackHeaderReserve),
-                        child: AnimatedContainer(
+                        child: Container(
                           key: const ValueKey('active_edit_card_surface'),
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
+                          clipBehavior: Clip.antiAlias,
                           decoration: BoxDecoration(
-                            color: frontBg,
+                            color: RemahColors.surface,
                             borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(24),
+                              top: Radius.circular(22),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.24),
+                                blurRadius: 6,
+                                offset: const Offset(0, -1.5),
+                              ),
+                            ],
+                          ),
+                          foregroundDecoration: BoxDecoration(
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(22),
+                            ),
+                            border: Border.all(
+                              color: activeEdited
+                                  ? RemahColors.text.withValues(alpha: 0.16)
+                                  : Colors.white.withValues(alpha: 0.10),
+                              width: 0.75,
                             ),
                           ),
                           child: SafeArea(
@@ -3302,7 +3349,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                // Drag-down to close + horizontal swipe to switch cards
+                                // Top strip (drag handle & arrows): turns gold with dark arrows/handle when edited
                                 GestureDetector(
                                   key: const ValueKey('edit_sheet_drag_handle'),
                                   behavior: HitTestBehavior.opaque,
@@ -3329,9 +3376,29 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                           }
                                         }
                                       : null,
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                        16, 10, 16, 6),
+                                  child: AnimatedContainer(
+                                    key: const ValueKey(
+                                        'active_edit_top_strip'),
+                                    duration:
+                                        const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: stripBg,
+                                      border: activeEdited
+                                          ? Border(
+                                              bottom: BorderSide(
+                                                color: RemahColors.text
+                                                    .withValues(alpha: 0.14),
+                                                width: 0.8,
+                                              ),
+                                            )
+                                          : null,
+                                    ),
                                     child: Row(
                                       children: [
                                         if (totalCards > 1)
@@ -3340,9 +3407,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                             child: Icon(
                                               Icons.chevron_left_rounded,
                                               size: 20,
-                                              color: activeIsGold
-                                                  ? RemahColors.text64
-                                                  : RemahColors.onSurface72,
+                                              color: stripIconColor,
                                             ),
                                           )
                                         else
@@ -3366,9 +3431,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                             child: Icon(
                                               Icons.chevron_right_rounded,
                                               size: 20,
-                                              color: activeIsGold
-                                                  ? RemahColors.text64
-                                                  : RemahColors.onSurface72,
+                                              color: stripIconColor,
                                             ),
                                           )
                                         else
@@ -3377,9 +3440,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                             child: Icon(
                                               Icons.close_rounded,
                                               size: 19,
-                                              color: activeIsGold
-                                                  ? RemahColors.text64
-                                                  : RemahColors.onSurface72,
+                                              color: stripIconColor,
                                             ),
                                           ),
                                       ],
@@ -3387,7 +3448,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                   ),
                                 ),
 
-                                // Scrollable active card form (fits small screens + keyboard)
+                                // Scrollable active card form (always green with normal fields & buttons)
                                 Flexible(
                                   child: GestureDetector(
                                     behavior: HitTestBehavior.translucent,
@@ -3401,7 +3462,7 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                         : null,
                                     child: SingleChildScrollView(
                                       padding: const EdgeInsets.fromLTRB(
-                                          16, 4, 16, 10),
+                                          16, 10, 16, 10),
                                       child: AnimatedSwitcher(
                                         duration:
                                             const Duration(milliseconds: 220),
@@ -3423,45 +3484,21 @@ class _MultiFoodEditSheetState extends State<_MultiFoodEditSheet> {
                                         },
                                         child: _buildActiveCardBody(
                                           activeCard,
-                                          onGold: activeIsGold,
+                                          onGold: false,
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
 
-                                // Pinned Save Footer (dark button on gold card so it never disappears!)
+                                // Pinned Save Footer (normal gold primary CTA on green active card)
                                 Padding(
                                   padding:
                                       const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                                  child: SizedBox(
-                                    width: double.infinity,
-                                    child: ElevatedButton(
-                                      onPressed: _saving ? null : _saveAll,
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: activeIsGold
-                                            ? RemahColors.text
-                                            : RemahColors.accent,
-                                        foregroundColor: activeIsGold
-                                            ? RemahColors.onSurface
-                                            : RemahColors.text,
-                                        elevation: 0,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 16,
-                                          vertical: 13,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                              RemahSpacing.buttonRadius),
-                                        ),
-                                        textStyle: RemahTypography.bodyStrong,
-                                      ),
-                                      child: Text(
-                                        _saving
-                                            ? 'Saving...'
-                                            : 'Save changes',
-                                      ),
-                                    ),
+                                  child: RemahPrimaryButton(
+                                    label:
+                                        _saving ? 'Saving...' : 'Save changes',
+                                    onPressed: _saving ? null : _saveAll,
                                   ),
                                 ),
                               ],

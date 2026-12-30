@@ -821,56 +821,79 @@ void main() {
           .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
       await tester.pumpAndSettle();
 
-      // Active card starts green (#4B5A47), and 2nd food ("Nasi putih") peeks behind in the stack
-      AnimatedContainer frontSurface() => tester.widget<AnimatedContainer>(
+      // Active card body stays green (#4B5A47), top strip starts green, and 2nd food ("Nasi putih") peeks full-width behind
+      Container frontSurface() => tester.widget<Container>(
             find.byKey(const ValueKey('active_edit_card_surface')),
+          );
+      AnimatedContainer topStrip() => tester.widget<AnimatedContainer>(
+            find.byKey(const ValueKey('active_edit_top_strip')),
           );
       expect(
         (frontSurface().decoration as BoxDecoration).color,
         RemahColors.surface,
       );
       expect(
-        find.byKey(ValueKey('stacked_bg_card_${entryItems[1].id}')),
-        findsOneWidget,
+        (topStrip().decoration as BoxDecoration).color,
+        RemahColors.surface,
+      );
+      final bgCard2Finder =
+          find.byKey(ValueKey('stacked_bg_card_${entryItems[1].id}'));
+      expect(bgCard2Finder, findsOneWidget);
+      expect(
+        tester.getSize(bgCard2Finder).width,
+        tester.getSize(find.byKey(const ValueKey('active_edit_card_surface'))).width,
       );
 
-      // Edit Quantity (pcs) with comma decimal "2,0" (2.0 * 150g = 300g) -> card turns GOLD
+      // Edit Quantity (pcs) with comma decimal "2,0" (2.0 * 150g = 300g):
+      // Active card body STAYS green, while ONLY top strip turns GOLD
       final qtyField = find.widgetWithText(TextField, 'Quantity (pcs)');
       await tester.enterText(qtyField, '2,0');
       await tester.pumpAndSettle();
       expect(
         (frontSurface().decoration as BoxDecoration).color,
+        RemahColors.surface,
+      );
+      expect(
+        (topStrip().decoration as BoxDecoration).color,
         RemahColors.accent,
       );
 
-      // Revert grams back to original "400" -> card returns to GREEN
+      // Revert grams back to original "400" -> top strip returns to GREEN
       final gramsField = find.widgetWithText(TextField, 'Grams eaten (g)');
       await tester.enterText(gramsField, '400');
       await tester.pumpAndSettle();
       expect(
-        (frontSurface().decoration as BoxDecoration).color,
+        (topStrip().decoration as BoxDecoration).color,
         RemahColors.surface,
       );
 
-      // Set Quantity to "2,0" (300 g) again -> GOLD
+      // Set Quantity to "2,0" (300 g) again -> top strip turns GOLD
       await tester.enterText(qtyField, '2,0');
       await tester.pumpAndSettle();
       expect(
-        (frontSurface().decoration as BoxDecoration).color,
+        (topStrip().decoration as BoxDecoration).color,
         RemahColors.accent,
       );
 
       // Tap background stacked card ("Nasi putih") to bring it to the front
-      await tester.tap(
-        find.byKey(ValueKey('stacked_bg_card_${entryItems[1].id}')),
-      );
+      await tester.tap(bgCard2Finder);
       await tester.pumpAndSettle();
 
-      // Card 2 starts untouched -> GREEN
+      // Card 2 starts untouched -> top strip is GREEN, while tucked Card 1 ("Greek yogurt") is darkened GOLD
       expect(
-        (frontSurface().decoration as BoxDecoration).color,
+        (topStrip().decoration as BoxDecoration).color,
         RemahColors.surface,
       );
+      final tuckedEditedContainer = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byKey(ValueKey('stacked_bg_card_${entryItems[0].id}')),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      final tuckedEditedCol =
+          (tuckedEditedContainer.decoration as BoxDecoration).color!;
+      // Darkened gold has significantly more red than blue
+      expect(tuckedEditedCol.r, greaterThan(tuckedEditedCol.b + 0.20));
 
       // Rename Card 2 ("Nasi putih", 150g, Rp 3000-5000) -> "Telur rebus" (1 butir = 50g, Rp 2000-3500)
       final titleInput =
