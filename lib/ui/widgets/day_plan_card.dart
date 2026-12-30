@@ -281,8 +281,11 @@ class _DayPlanCardState extends State<DayPlanCard> {
 
     final controlOpacity = locked ? 0.42 : 1.0;
     final isPanel = widget.isPanel;
-    final blockBg =
-        isPanel ? const Color(0xFF5A6A55) : RemahColors.onSurface10;
+    final blockBg = isPanel
+        ? (AppThemeController.instance.isDark
+            ? const Color(0xFF2F3532)
+            : const Color(0xFF5A6A55))
+        : RemahColors.onSurface10;
 
     final content = Column(
       mainAxisSize: MainAxisSize.min,

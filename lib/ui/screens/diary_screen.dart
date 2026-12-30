@@ -2523,7 +2523,7 @@ class _DiaryScreenState extends State<DiaryScreen>
                       'Generate again',
                       style: RemahTypography.caption.copyWith(
                         fontSize: 11.5,
-                        color: RemahColors.text,
+                        color: RemahColors.onDayFill,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -2564,13 +2564,13 @@ class _DiaryScreenState extends State<DiaryScreen>
                         Icon(
                           Icons.auto_awesome_rounded,
                           size: 13,
-                          color: RemahColors.text,
+                          color: RemahColors.onAccent,
                         ),
                         const SizedBox(width: 5),
                         Text(
                           'Auto-Plan Day',
                           style: RemahTypography.caption.copyWith(
-                            color: RemahColors.text,
+                            color: RemahColors.onAccent,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -2615,16 +2615,16 @@ class _DiaryScreenState extends State<DiaryScreen>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.calendar_today_rounded,
                         size: 13,
-                        color: RemahColors.text,
+                        color: RemahColors.onDayFill,
                       ),
                       const SizedBox(width: 6),
                       Text(
                         'Pick meals',
                         style: RemahTypography.caption.copyWith(
-                          color: RemahColors.text,
+                          color: RemahColors.onDayFill,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -2756,7 +2756,7 @@ class _DiaryScreenState extends State<DiaryScreen>
                             Text(
                               fav.title,
                               style: RemahTypography.label.copyWith(
-                                color: RemahColors.text,
+                                color: RemahColors.onDayFill,
                               ),
                             ),
                           ],
@@ -2783,7 +2783,7 @@ class _DiaryScreenState extends State<DiaryScreen>
                     child: Text(
                       food.name,
                       style: RemahTypography.label.copyWith(
-                        color: RemahColors.text,
+                        color: RemahColors.onDayFill,
                       ),
                     ),
                   ),
@@ -2810,7 +2810,7 @@ class _DiaryScreenState extends State<DiaryScreen>
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 6, 6, 6),
         decoration: BoxDecoration(
-          color: RemahColors.surface,
+          color: RemahColors.inputBar,
           borderRadius: BorderRadius.circular(RemahSpacing.inputRadius),
         ),
         child: Row(

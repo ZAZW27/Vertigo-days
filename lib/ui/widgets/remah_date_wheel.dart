@@ -248,7 +248,9 @@ class _RemahDateWheelState extends State<RemahDateWheel>
                   ? Icons.keyboard_return_rounded
                   : Icons.calendar_today_rounded,
               size: 11,
-              color: activeOffset != 0 ? RemahColors.text : RemahColors.text64,
+              color: activeOffset != 0
+                  ? RemahColors.onAccent
+                  : RemahColors.onDayFill64,
             ),
             const SizedBox(width: 4),
             Text(
@@ -260,8 +262,9 @@ class _RemahDateWheelState extends State<RemahDateWheel>
               style: RemahTypography.caption.copyWith(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w600,
-                color:
-                    activeOffset != 0 ? RemahColors.text : RemahColors.text64,
+                color: activeOffset != 0
+                    ? RemahColors.onAccent
+                    : RemahColors.onDayFill,
               ),
             ),
           ],
@@ -686,13 +689,13 @@ class _CircularDayChip extends StatelessWidget {
     final borderWidth = isToday && !isSelected ? 1.6 : 1.0;
 
     final weekdayColor = isSelected
-        ? RemahColors.text
+        ? RemahColors.onAccent
         : isUpcoming
-            ? RemahColors.text48
-            : RemahColors.text64;
+            ? RemahColors.onDayFill48
+            : RemahColors.onDayFill64;
     final dayColor = isUpcoming && !isSelected
-        ? RemahColors.text48
-        : RemahColors.text;
+        ? RemahColors.onDayFill48
+        : RemahColors.onDayFill;
 
     final scaleFactor = (size / 56.0).clamp(0.45, 1.0);
 
@@ -742,8 +745,8 @@ class _CircularDayChip extends StatelessWidget {
               child: Container(
                 width: 3.5,
                 height: 3.5,
-                decoration: BoxDecoration(
-                  color: RemahColors.text,
+                decoration: const BoxDecoration(
+                  color: RemahColors.onDayFill,
                   shape: BoxShape.circle,
                 ),
               ),

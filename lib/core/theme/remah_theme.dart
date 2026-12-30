@@ -59,16 +59,16 @@ class AppThemeController extends ValueNotifier<bool> {
 }
 
 /// Exact design tokens extracted from the approved Figma file (L3ADFWliUAk44N2GblPPVN),
-/// with an olive-charcoal dark mode variant toggled via [AppThemeController].
+/// with the "Dark D Charcoal + Sage" dark mode palette toggled via [AppThemeController].
 abstract final class RemahColors {
   static const Color lightBg = Color(0xFFE9ECE1);
-  static const Color darkBg = Color(0xFF1D2419);
+  static const Color darkBg = Color(0xFF171918);
 
   static const Color lightSurface = Color(0xFF4B5A47);
-  static const Color darkSurface = Color(0xFF2C3728);
+  static const Color darkSurface = Color(0xFF232725);
 
   static const Color lightText = Color(0xFF2E3A2D);
-  static const Color darkText = Color(0xFFECE9D6);
+  static const Color darkText = Color(0xFFECEEE8);
 
   static bool get _dark => AppThemeController.instance.isDark;
 
@@ -76,11 +76,19 @@ abstract final class RemahColors {
   static Color get surface => _dark ? darkSurface : lightSurface;
   static Color get text => _dark ? darkText : lightText;
   static Color get text64 =>
-      _dark ? const Color(0xB3ECE9D6) : const Color(0xB32E3A2D);
+      _dark ? const Color(0xB3ECEEE8) : const Color(0xB32E3A2D);
   static Color get text48 =>
-      _dark ? const Color(0x7AECE9D6) : const Color(0x7A2E3A2D);
-  static Color get dayFill =>
-      _dark ? const Color(0xFF283324) : const Color(0xFFDEE0D8);
+      _dark ? const Color(0x7AECEEE8) : const Color(0x7A2E3A2D);
+
+  /// Warm sage-cream pill fill (#DEE0D8) used for date circles and recent chips
+  /// in both light and dark modes (matches "Dark D Charcoal + Sage").
+  static const Color dayFill = Color(0xFFDEE0D8);
+  static const Color onDayFill = Color(0xFF2E3A2D);
+  static const Color onDayFill64 = Color(0xB32E3A2D);
+  static const Color onDayFill48 = Color(0x7A2E3A2D);
+
+  /// Sage green chat input bar (#4B5A47) matching both light and Dark D themes.
+  static const Color inputBar = Color(0xFF4B5A47);
 
   /// Always dark olive for high-contrast text/icons on gold [accent] surfaces.
   static const Color onAccent = Color(0xFF2E3A2D);
