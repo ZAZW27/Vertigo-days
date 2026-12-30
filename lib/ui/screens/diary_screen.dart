@@ -28,12 +28,16 @@ class DiaryScreen extends StatefulWidget {
     this.initialDate,
     this.openTodayPanelOnInit = false,
     this.scrollToPlanCardOnInit = false,
+    this.lookupService,
+    this.loadAiConfig,
   });
 
   final AppDatabase db;
   final DateTime? initialDate;
   final bool openTodayPanelOnInit;
   final bool scrollToPlanCardOnInit;
+  final FoodLookupService? lookupService;
+  final Future<AiConfig> Function()? loadAiConfig;
 
   @override
   State<DiaryScreen> createState() => _DiaryScreenState();
@@ -42,7 +46,8 @@ class DiaryScreen extends StatefulWidget {
 class _DiaryScreenState extends State<DiaryScreen>
     with WidgetsBindingObserver {
   late final VertigoRepository _repo = VertigoRepository(widget.db);
-  final FoodLookupService _lookupService = FoodLookupService();
+  late final FoodLookupService _lookupService =
+      widget.lookupService ?? FoodLookupService();
   final AiConfigStore _aiStore = AiConfigStore();
   late DateTime _selectedDate = widget.initialDate ?? DateTime.now();
   int _dateDirection = 1;
@@ -54,6 +59,12 @@ class _DiaryScreenState extends State<DiaryScreen>
   bool _lookingUpOnline = false;
   bool _lookupCancelled = false;
   String? _statusBanner;
+  bool _canRetrySubmit = false;
+  bool _lastFailedForceAi = false;
+  bool _lastFailedSkipSaved = false;
+  Future<void> Function()? _pendingRetryAction;
+  String _suggestionCleanQuery = '';
+  ParsedFoodItem? _suggestionParsed;
 
   UserSetting? _settings;
   DayTargetConfig? _dayTarget;
@@ -190,21 +201,39 @@ class _DiaryScreenState extends State<DiaryScreen>
     }
 
     _searchDebounce?.cancel();
-    // Extract the last comma/"dan"/"and"-separated token for live FTS5 autocomplete
-    final lastToken = text
-        .split(RegExp(r'(?:(?<!\d),|,(?!\d)|\band\b|\bdan\b)', caseSensitive: false))
+    // Extract the last comma/"dan"/"and"/"dengan"-separated token and strip
+    // amount words so "indomie goreng 1 bungkus" searches "indomie goreng".
+    final lastSegment = text
+        .split(RegExp(
+          r'(?:(?<!\d),|,(?!\d)|\+|&|\band\b|\bdan\b|\bdengan\b)',
+          caseSensitive: false,
+        ))
         .last
         .trim();
-    if (lastToken.length < 2) {
+    final parsedList =
+        lastSegment.isEmpty ? const <ParsedFoodItem>[] : FoodInputParser.parse(lastSegment);
+    final parsedLast = parsedList.isNotEmpty ? parsedList.last : null;
+    final cleanQuery = parsedLast?.query.trim() ?? '';
+    if (cleanQuery.length < 2) {
       _searchGeneration++;
-      if (_suggestions.isNotEmpty) setState(() => _suggestions = []);
+      if (_suggestions.isNotEmpty || _suggestionCleanQuery.isNotEmpty) {
+        setState(() {
+          _suggestions = [];
+          _suggestionCleanQuery = '';
+          _suggestionParsed = null;
+        });
+      }
       return;
     }
     final gen = ++_searchGeneration;
     _searchDebounce = Timer(const Duration(milliseconds: 120), () async {
-      final matches = await _repo.searchFoods(lastToken, limit: 6);
+      final matches = await _repo.searchFoods(cleanQuery, limit: 6);
       if (!mounted || gen != _searchGeneration) return;
-      setState(() => _suggestions = matches);
+      setState(() {
+        _suggestions = matches;
+        _suggestionCleanQuery = cleanQuery;
+        _suggestionParsed = parsedLast;
+      });
     });
   }
 
@@ -352,20 +381,57 @@ class _DiaryScreenState extends State<DiaryScreen>
       );
       if (!mounted) return;
       _inputController.clear();
-      setState(() => _suggestions = []);
+      setState(() {
+        _suggestions = [];
+        _suggestionCleanQuery = '';
+        _suggestionParsed = null;
+      });
       await _loadAll();
     } finally {
       _busyAction = false;
     }
   }
 
-  Future<void> _submitInput() async {
+  Future<AiConfig> _loadAiConfig() =>
+      widget.loadAiConfig != null ? widget.loadAiConfig!() : _aiStore.load();
+
+  static double? _fallbackUnitGrams(String? unit) {
+    return switch (unit) {
+      'biji' => 12.0,
+      'butir' => 50.0,
+      'potong' => 50.0,
+      'sdm' => 15.0,
+      'sdt' => 5.0,
+      'gelas' => 240.0,
+      'piring' => 200.0,
+      'mangkuk' => 250.0,
+      'bungkus' => 80.0,
+      'saset' || 'sachet' => 25.0,
+      'botol' => 330.0,
+      'kotak' => 250.0,
+      'buah' => 100.0,
+      _ => null,
+    };
+  }
+
+  Future<void> _submitInput({
+    bool forceAi = false,
+    bool skipSaved = false,
+  }) async {
     if (_submitting) return;
     final raw = _inputController.text.trim();
     if (raw.isEmpty) return;
-    setState(() => _submitting = true);
+    setState(() {
+      _submitting = true;
+      _canRetrySubmit = false;
+      _pendingRetryAction = null;
+    });
     try {
-      await _submitInputInternal(raw);
+      await _submitInputInternal(
+        raw,
+        forceAi: forceAi,
+        skipSaved: skipSaved,
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -376,8 +442,11 @@ class _DiaryScreenState extends State<DiaryScreen>
     }
   }
 
-  Future<void> _submitInputInternal(String raw) async {
-
+  Future<void> _submitInputInternal(
+    String raw, {
+    bool forceAi = false,
+    bool skipSaved = false,
+  }) async {
     // 0. Check if input is exercise, food, or ambiguous (100% local, zero AI)
     var intent = ExerciseParser.classifyIntent(raw);
     if (intent == ExerciseIntent.ambiguous) {
@@ -417,7 +486,11 @@ class _DiaryScreenState extends State<DiaryScreen>
         _inputController.clear();
         setState(() {
           _suggestions = [];
+          _suggestionCleanQuery = '';
+          _suggestionParsed = null;
           _statusBanner = null;
+          _canRetrySubmit = false;
+          _pendingRetryAction = null;
         });
         await _loadAll();
         return;
@@ -431,92 +504,132 @@ class _DiaryScreenState extends State<DiaryScreen>
 
     for (final parsed in parsedItems) {
       Food? chosenFood;
+      var userPickedExplicitly = false;
 
-      // 1. Check vague group (e.g. "nasi goreng", "mie goreng", "bakso")
-      final variants = await _repo.findVariantsForVagueQuery(parsed.query);
-      if (variants.isNotEmpty && mounted) {
-        final wantSpecific =
-            await showVagueFoodSheet(context, query: parsed.query);
-        if (wantSpecific == null) return; // cancelled
-        if (wantSpecific) {
-          if (!mounted) return;
-          chosenFood = await showVariantPickerSheet(
-            context,
-            title: parsed.query,
-            variants: variants,
-          );
-          if (chosenFood == null) return;
-        } else {
-          chosenFood = variants.firstWhere(
-            (v) => v.isGeneric,
-            orElse: () => variants.first,
-          );
+      if (!forceAi && !skipSaved) {
+        // 1. Check vague group (e.g. "nasi goreng", "mie goreng", "bakso")
+        final variants = await _repo.findVariantsForVagueQuery(parsed.query);
+        if (variants.isNotEmpty && mounted) {
+          final wantSpecific =
+              await showVagueFoodSheet(context, query: parsed.query);
+          if (wantSpecific == null) return; // cancelled, keep text
+          if (wantSpecific) {
+            if (!mounted) return;
+            chosenFood = await showVariantPickerSheet(
+              context,
+              title: parsed.query,
+              variants: variants,
+            );
+            if (chosenFood == null) return; // cancelled, keep text
+            userPickedExplicitly = true;
+          } else {
+            chosenFood = variants.firstWhere(
+              (v) => v.isGeneric,
+              orElse: () => variants.first,
+            );
+            userPickedExplicitly = true;
+          }
+        }
+
+        // 2. Local FTS5 search: auto-use ONLY on a strict strong match (same
+        //    normalized name or alias). Offer weak/different matches as choices.
+        if (chosenFood == null) {
+          final matches = await _repo.searchFoods(parsed.query, limit: 6);
+          if (matches.isNotEmpty) {
+            final aliasesMap = await _repo.getAliasesForFoods(
+              matches.map((m) => m.id).toList(),
+            );
+            Food? strongMatch;
+            for (final m in matches) {
+              if (FoodLookupService.isStrongSavedMatch(
+                parsed.query,
+                m.name,
+                aliases: aliasesMap[m.id] ?? const [],
+              )) {
+                strongMatch = m;
+                break;
+              }
+            }
+            if (strongMatch != null) {
+              chosenFood = strongMatch;
+            } else if (mounted) {
+              final choice = await showSavedMatchChoiceSheet(
+                context,
+                query: parsed.query,
+                matches: matches,
+              );
+              if (choice == null) return; // cancelled, keep typed text
+              if (choice.food != null) {
+                chosenFood = choice.food;
+                userPickedExplicitly = true;
+              }
+              // else choice.searchInstead == true -> fall through to online/AI
+            }
+          }
         }
       }
 
-      // 2. Local FTS5 search
+      // 3. Online sources -> AI (or straight to AI when forceAi == true)
       if (chosenFood == null) {
-        final matches = await _repo.searchFoods(parsed.query, limit: 5);
-        if (matches.isNotEmpty) {
-          chosenFood = matches.first;
-        }
-      }
-
-      // 3. Unknown locally -> check Open Food Facts candidates first;
-      //    if only packaged/different names match (e.g. "ikan bakar" -> "Perencah Ikan Bakar"),
-      //    ask "Want something specific?" before changing the name; No -> Gemini generic estimate.
-      if (chosenFood == null) {
-        final aiConfig = await _aiStore.load();
+        final aiConfig = await _loadAiConfig();
         if (!mounted) return;
 
         _lookupCancelled = false;
         setState(() {
           _lookingUpOnline = true;
-          _statusBanner = 'Looking up "${parsed.query}" online...';
+          _statusBanner = forceAi
+              ? 'Estimating "${parsed.query}" with ${aiConfig.providerDisplayName}...'
+              : 'Looking up "${parsed.query}" online...';
         });
 
         RemoteFoodResult? remote;
         String? lookupError;
-        bool isNetworkOrQuota = false;
 
         try {
-          final offCandidates =
-              await _lookupService.searchOpenFoodFactsCandidates(parsed.query);
-          if (_lookupCancelled || !mounted) return;
+          if (!forceAi) {
+            final offCandidates =
+                await _lookupService.searchOpenFoodFactsCandidates(parsed.query);
+            if (_lookupCancelled || !mounted) return;
 
-          setState(() {
-            _lookingUpOnline = false;
-            _statusBanner = null;
-          });
+            setState(() {
+              _lookingUpOnline = false;
+              _statusBanner = null;
+            });
 
-          if (offCandidates.isNotEmpty) {
-            final exact = offCandidates
-                .where((c) =>
-                    FoodLookupService.isExactProductMatch(parsed.query, c.name))
-                .firstOrNull;
-            if (exact != null) {
-              remote = exact;
-            } else if (mounted) {
-              final wantSpecific =
-                  await showVagueFoodSheet(context, query: parsed.query);
-              if (wantSpecific == null || _lookupCancelled || !mounted) return;
-              if (wantSpecific) {
-                remote = await showRemoteVariantPickerSheet(
-                  context,
-                  title: parsed.query,
-                  candidates: offCandidates,
-                );
+            if (offCandidates.isNotEmpty) {
+              final exact = offCandidates
+                  .where((c) => FoodLookupService.isExactProductMatch(
+                      parsed.query, c.name))
+                  .firstOrNull;
+              if (exact != null) {
+                remote = exact;
+              } else if (mounted) {
+                final wantSpecific =
+                    await showVagueFoodSheet(context, query: parsed.query);
+                if (wantSpecific == null || _lookupCancelled || !mounted) {
+                  return;
+                }
+                if (wantSpecific) {
+                  remote = await showRemoteVariantPickerSheet(
+                    context,
+                    title: parsed.query,
+                    candidates: offCandidates,
+                  );
+                  if (remote == null) return; // cancelled, keep text
+                  userPickedExplicitly = true;
+                }
               }
             }
           }
 
           if (_lookupCancelled || !mounted) return;
 
-          // If user chose generic ("No") or OFF had no matches -> AI fallback
+          // Straight to AI (forceAi) or AI fallback when OFF had no match / generic chosen
           if (remote == null) {
             if (!aiConfig.hasKey) {
-              lookupError =
-                  'No exact Open Food Facts match, and no AI API key is set in Settings.';
+              lookupError = forceAi
+                  ? 'No AI API key is set in Settings.'
+                  : 'No exact Open Food Facts match, and no AI API key is set in Settings.';
             } else {
               if (mounted) {
                 setState(() {
@@ -537,11 +650,8 @@ class _DiaryScreenState extends State<DiaryScreen>
           }
         } on FoodLookupException catch (e) {
           lookupError = e.message;
-          isNetworkOrQuota = e.kind == LookupFailureKind.offline ||
-              e.kind == LookupFailureKind.quotaExceeded;
         } catch (e) {
           lookupError = 'Lookup failed: $e';
-          isNetworkOrQuota = true;
         } finally {
           if (mounted) {
             setState(() {
@@ -553,15 +663,13 @@ class _DiaryScreenState extends State<DiaryScreen>
 
         if (!mounted) return;
         if (remote != null) {
-          // If AI flagged a possible typo (e.g. "roti bondi" -> "Roti Bondy" / "Roti Bonti"),
-          // let user confirm the spelling before opening Review.
           if (remote.didYouMean.isNotEmpty && mounted) {
             final chosenName = await showTypoConfirmationSheet(
               context,
               typedQuery: parsed.query,
               suggestions: remote.didYouMean,
             );
-            if (chosenName == null) return;
+            if (chosenName == null) return; // cancelled, keep text
             if (chosenName.toLowerCase() != remote.name.toLowerCase()) {
               remote = RemoteFoodResult(
                 name: chosenName,
@@ -584,24 +692,9 @@ class _DiaryScreenState extends State<DiaryScreen>
             }
           }
 
-          double? fallbackUnitGrams(String? unit) {
-            return switch (unit) {
-              'biji' => 12.0,
-              'butir' => 50.0,
-              'potong' => 50.0,
-              'sdm' => 15.0,
-              'sdt' => 5.0,
-              'gelas' => 240.0,
-              'piring' => 200.0,
-              'mangkuk' => 250.0,
-              'bungkus' => 70.0,
-              'buah' => 100.0,
-              _ => null,
-            };
-          }
-
+          // Use the new result's own pack/portion size first; fallback default if unknown.
           final unitGrams =
-              remote.defaultPortionGrams ?? fallbackUnitGrams(parsed.unit);
+              remote.defaultPortionGrams ?? _fallbackUnitGrams(parsed.unit);
           final multipliedGrams = parsed.grams ??
               (parsed.quantity != null && unitGrams != null
                   ? parsed.quantity! * unitGrams
@@ -614,12 +707,27 @@ class _DiaryScreenState extends State<DiaryScreen>
             result: remote,
             initialGrams: multipliedGrams,
           );
-          if (reviewed == null) return;
-          drafts.add(reviewed);
+          if (reviewed == null) return; // cancelled, keep text
+
+          // Save typed query/amount ONLY if result differs from typed name and
+          // wasn't explicitly picked from a variant/suggestion list.
+          final meta = (!userPickedExplicitly &&
+                  !FoodLookupService.isStrongSavedMatch(
+                    parsed.query,
+                    reviewed.name,
+                  ))
+              ? TypedItemMeta(
+                  typedQuery: parsed.query,
+                  grams: parsed.grams,
+                  quantity: parsed.quantity,
+                  unit: parsed.unit,
+                )
+              : null;
+          drafts.add(reviewed.withTypedMeta(meta));
           continue;
         }
 
-        // On offline/quota error, keep user's text in the input box and let them retry or save Pending
+        // Offline / missing API key / error -> keep user's text and offer Retry
         final unknownDraft = await showUnknownFoodSheet(
           context,
           repo: _repo,
@@ -628,10 +736,19 @@ class _DiaryScreenState extends State<DiaryScreen>
           errorMessage: lookupError,
         );
         if (unknownDraft == null) {
-          if (isNetworkOrQuota && mounted) {
-            setState(() => _statusBanner = lookupError);
+          if (mounted && lookupError != null) {
+            setState(() {
+              _statusBanner = lookupError;
+              _canRetrySubmit = true;
+              _lastFailedForceAi = forceAi;
+              _lastFailedSkipSaved = skipSaved;
+              _pendingRetryAction = () => _submitInput(
+                    forceAi: _lastFailedForceAi,
+                    skipSaved: _lastFailedSkipSaved,
+                  );
+            });
           }
-          return; // keeps typed text intact for instant retry!
+          return; // keeps typed text intact for instant Retry!
         }
         drafts.add(unknownDraft);
         continue;
@@ -664,17 +781,29 @@ class _DiaryScreenState extends State<DiaryScreen>
           food: chosenFood,
           portions: portions,
         );
-        if (selection == null) return;
+        if (selection == null) return; // cancelled, keep text
         grams = selection.grams;
         portionLabel = selection.portionLabel;
       }
 
+      final meta = (!userPickedExplicitly &&
+              !FoodLookupService.isStrongSavedMatch(
+                parsed.query,
+                chosenFood.name,
+              ))
+          ? TypedItemMeta(
+              typedQuery: parsed.query,
+              grams: parsed.grams,
+              quantity: parsed.quantity,
+              unit: parsed.unit,
+            )
+          : null;
       drafts.add(
         PendingFoodDraft.fromFood(
           chosenFood,
           grams: grams,
           portionLabel: portionLabel,
-        ),
+        ).withTypedMeta(meta),
       );
     }
 
@@ -693,7 +822,11 @@ class _DiaryScreenState extends State<DiaryScreen>
         _inputController.clear();
         setState(() {
           _suggestions = [];
+          _suggestionCleanQuery = '';
+          _suggestionParsed = null;
           _statusBanner = null;
+          _canRetrySubmit = false;
+          _pendingRetryAction = null;
         });
         await _loadAll();
         return;
@@ -708,9 +841,159 @@ class _DiaryScreenState extends State<DiaryScreen>
     _inputController.clear();
     setState(() {
       _suggestions = [];
+      _suggestionCleanQuery = '';
+      _suggestionParsed = null;
       _statusBanner = null;
+      _canRetrySubmit = false;
+      _pendingRetryAction = null;
     });
     await _loadAll();
+  }
+
+  /// Replaces a single logged item via "Search instead":
+  /// skips saved foods, searches online -> AI, reapplies the saved amount
+  /// (using the new result's pack size or default), opens Review, and updates
+  /// ONLY that item without touching the old saved food or past entries.
+  Future<void> _replaceLoggedItemWithRemoteSearch(
+    EntryItem item,
+    TypedItemMeta meta, {
+    required bool isFromPlan,
+    required bool planLocked,
+  }) async {
+    if (_busyAction || _submitting) return;
+    if (isFromPlan && planLocked) return; // past-day lock guard
+    _busyAction = true;
+    setState(() {
+      _submitting = true;
+      _lookingUpOnline = true;
+      _lookupCancelled = false;
+      _statusBanner = 'Looking up "${meta.typedQuery}" online...';
+      _canRetrySubmit = false;
+      _pendingRetryAction = null;
+    });
+
+    try {
+      final aiConfig = await _loadAiConfig();
+      if (!mounted) return;
+
+      RemoteFoodResult? remote;
+      String? lookupError;
+
+      try {
+        final offCandidates =
+            await _lookupService.searchOpenFoodFactsCandidates(meta.typedQuery);
+        if (_lookupCancelled || !mounted) return;
+
+        setState(() {
+          _lookingUpOnline = false;
+          _statusBanner = null;
+        });
+
+        if (offCandidates.isNotEmpty) {
+          final exact = offCandidates
+              .where((c) => FoodLookupService.isExactProductMatch(
+                  meta.typedQuery, c.name))
+              .firstOrNull;
+          if (exact != null) {
+            remote = exact;
+          } else if (mounted) {
+            final wantSpecific =
+                await showVagueFoodSheet(context, query: meta.typedQuery);
+            if (wantSpecific == null || _lookupCancelled || !mounted) return;
+            if (wantSpecific) {
+              remote = await showRemoteVariantPickerSheet(
+                context,
+                title: meta.typedQuery,
+                candidates: offCandidates,
+              );
+              if (remote == null) return;
+            }
+          }
+        }
+
+        if (_lookupCancelled || !mounted) return;
+
+        if (remote == null) {
+          if (!aiConfig.hasKey) {
+            lookupError =
+                'No exact Open Food Facts match, and no AI API key is set in Settings.';
+          } else {
+            if (mounted) {
+              setState(() {
+                _lookingUpOnline = true;
+                _statusBanner =
+                    'Estimating "${meta.typedQuery}" with ${aiConfig.providerDisplayName}...';
+              });
+            }
+            remote = await _lookupService.lookupWithAi(
+              query: meta.typedQuery,
+              config: aiConfig,
+              onStatus: (msg) {
+                if (mounted) setState(() => _statusBanner = msg);
+              },
+              isCancelled: () => _lookupCancelled || !mounted,
+            );
+          }
+        }
+      } on FoodLookupException catch (e) {
+        lookupError = e.message;
+      } catch (e) {
+        lookupError = 'Lookup failed: $e';
+      } finally {
+        if (mounted) {
+          setState(() {
+            _lookingUpOnline = false;
+            _statusBanner = null;
+          });
+        }
+      }
+
+      if (!mounted) return;
+      if (remote == null) {
+        if (lookupError != null) {
+          setState(() {
+            _statusBanner = lookupError;
+            _canRetrySubmit = true;
+            _pendingRetryAction = () => _replaceLoggedItemWithRemoteSearch(
+                  item,
+                  meta,
+                  isFromPlan: isFromPlan,
+                  planLocked: planLocked,
+                );
+          });
+        }
+        return;
+      }
+
+      final unitGrams =
+          remote.defaultPortionGrams ?? _fallbackUnitGrams(meta.unit);
+      final targetGrams = meta.grams ??
+          (meta.quantity != null && unitGrams != null
+              ? meta.quantity! * unitGrams
+              : item.grams);
+
+      final reviewed = await showReviewRemoteFoodSheet(
+        context,
+        repo: _repo,
+        result: remote,
+        initialGrams: targetGrams,
+      );
+      if (reviewed == null || !mounted) return;
+
+      await _repo.replaceLoggedEntryItemWithDraft(
+        originalItem: item,
+        replacement: reviewed,
+      );
+      await _loadAll();
+    } finally {
+      _busyAction = false;
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _lookingUpOnline = false;
+        });
+      }
+    }
   }
 
   Future<void> _resolvePendingItem(EntryItem pendingItem) async {
@@ -983,6 +1266,7 @@ class _DiaryScreenState extends State<DiaryScreen>
         DiaryEntryWithItems(
           entry: pe.entry.copyWith(rawText: 'From plan · $slotName'),
           items: checkedItems,
+          typedMetaByItemId: pe.typedMetaByItemId,
         ),
       );
     }
@@ -1236,15 +1520,35 @@ class _DiaryScreenState extends State<DiaryScreen>
                       ),
                     ),
                   )
-                else
+                else ...[
+                  if (_canRetrySubmit && _pendingRetryAction != null)
+                    GestureDetector(
+                      key: const ValueKey('status_banner_retry_btn'),
+                      onTap: _submitting ? null : () => _pendingRetryAction!(),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8, right: 8),
+                        child: Text(
+                          'Retry',
+                          style: RemahTypography.caption.copyWith(
+                            color: RemahColors.accent,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
                   GestureDetector(
-                    onTap: () => setState(() => _statusBanner = null),
+                    onTap: () => setState(() {
+                      _statusBanner = null;
+                      _canRetrySubmit = false;
+                      _pendingRetryAction = null;
+                    }),
                     child: const Icon(
                       Icons.close_rounded,
                       size: 16,
                       color: RemahColors.onSurface72,
                     ),
                   ),
+                ],
               ],
             ),
           ),
@@ -1723,6 +2027,59 @@ class _DiaryScreenState extends State<DiaryScreen>
                         ),
                       ],
                     ),
+                  if (!isPending &&
+                      !editDisabled &&
+                      data.typedMetaByItemId[item.id] != null &&
+                      !FoodLookupService.isStrongSavedMatch(
+                        data.typedMetaByItemId[item.id]!.typedQuery,
+                        item.name,
+                      )) ...[
+                    const SizedBox(height: 6),
+                    GestureDetector(
+                      key: ValueKey('search_instead_item_${item.id}'),
+                      onTap: (_busyAction || _submitting)
+                          ? null
+                          : () => _replaceLoggedItemWithRemoteSearch(
+                                item,
+                                data.typedMetaByItemId[item.id]!,
+                                isFromPlan: isFromPlan,
+                                planLocked: planLocked,
+                              ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: RemahColors.onSurface10,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: RemahColors.accent32),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.search_rounded,
+                              size: 13,
+                              color: RemahColors.accent,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                'Search "${data.typedMetaByItemId[item.id]!.typedQuery}" instead',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: RemahTypography.caption.copyWith(
+                                  color: RemahColors.accent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             );
@@ -2232,31 +2589,68 @@ class _DiaryScreenState extends State<DiaryScreen>
   }
 
   Widget _buildSuggestionsBar() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-      constraints: const BoxConstraints(maxHeight: 168),
-      decoration: BoxDecoration(
+    final showSearchInstead = _suggestionCleanQuery.isNotEmpty &&
+        (_suggestions.isEmpty ||
+            !FoodLookupService.isStrongSavedMatch(
+              _suggestionCleanQuery,
+              _suggestions.first.name,
+            ));
+    final totalCount = _suggestions.length + (showSearchInstead ? 1 : 0);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Material(
         color: RemahColors.surface,
         borderRadius: BorderRadius.circular(18),
-      ),
-      child: ListView.separated(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        itemCount: _suggestions.length,
-        separatorBuilder: (_, _) =>
-            const Divider(color: RemahColors.onSurface14, height: 1),
-        itemBuilder: (context, index) {
-          final food = _suggestions[index];
-          final kcalText = food.kcalPer100g != null
-              ? '${food.kcalPer100g!.round()} kcal / 100g'
-              : '- kcal / 100g';
-          return ListTile(
-            dense: true,
-            title: Text(food.name, style: RemahTypography.bodyStrong),
-            trailing: Text(kcalText, style: RemahTypography.caption),
-            onTap: () => _quickLogFood(food),
-          );
-        },
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 204),
+          child: ListView.separated(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            itemCount: totalCount,
+            separatorBuilder: (_, _) =>
+                const Divider(color: RemahColors.onSurface14, height: 1),
+            itemBuilder: (context, index) {
+              if (showSearchInstead && index == _suggestions.length) {
+                return ListTile(
+                  key: const ValueKey('suggestion_search_instead_row'),
+                  dense: true,
+                  leading: const Icon(
+                    Icons.search_rounded,
+                    size: 18,
+                    color: RemahColors.accent,
+                  ),
+                  title: Text(
+                    'Search "$_suggestionCleanQuery" instead',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: RemahTypography.bodyStrong.copyWith(
+                      color: RemahColors.accent,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  onTap: (_submitting || _busyAction)
+                      ? null
+                      : () => _submitInput(skipSaved: true),
+                );
+              }
+              final food = _suggestions[index];
+              final kcalText = food.kcalPer100g != null
+                  ? '${food.kcalPer100g!.round()} kcal / 100g'
+                  : '- kcal / 100g';
+              return ListTile(
+                dense: true,
+                title: Text(food.name, style: RemahTypography.bodyStrong),
+                trailing: Text(kcalText, style: RemahTypography.caption),
+                onTap: () => _quickLogFood(
+                  food,
+                  presetGrams: _suggestionParsed?.grams,
+                ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -2425,6 +2819,63 @@ class _DiaryScreenState extends State<DiaryScreen>
                 );
               },
             ),
+            Tooltip(
+              message: 'Ask AI (skip saved foods)',
+              child: RemahTapScale(
+                key: const ValueKey('diary_ai_send_btn'),
+                onTap: (_hasText && !_submitting)
+                    ? () => _submitInput(forceAi: true)
+                    : null,
+                haptic: true,
+                scale: 0.92,
+                child: AnimatedContainer(
+                  duration: RemahMotion.fast,
+                  curve: RemahMotion.easeOut,
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: (_hasText && !_submitting)
+                        ? RemahColors.onSurface14
+                        : RemahColors.onSurface10,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: (_hasText && !_submitting)
+                          ? RemahColors.accent
+                          : Colors.transparent,
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  alignment: Alignment.center,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 14,
+                          color: (_hasText && !_submitting)
+                              ? RemahColors.accent
+                              : RemahColors.onSurface40,
+                        ),
+                        Text(
+                          'AI',
+                          style: RemahTypography.caption.copyWith(
+                            fontSize: 9.5,
+                            height: 1.0,
+                            fontWeight: FontWeight.w700,
+                            color: (_hasText && !_submitting)
+                                ? RemahColors.accent
+                                : RemahColors.onSurface40,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
             RemahTapScale(
               onTap: (_hasText && !_submitting) ? _submitInput : null,
               haptic: true,

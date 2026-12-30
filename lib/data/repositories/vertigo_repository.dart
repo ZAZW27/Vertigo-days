@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:remah/core/services/exercise_parser.dart';
 import 'package:remah/data/db/app_database.dart';
@@ -130,16 +132,60 @@ class PlannedExerciseItem {
   }
 }
 
+/// Per-item typed food name & amount saved in `entry_items.typed_query_json`
+/// so "Search instead" uses the exact typed name/amount without
+/// guessing from `entries.rawText` by position.
+class TypedItemMeta {
+  const TypedItemMeta({
+    required this.typedQuery,
+    this.grams,
+    this.quantity,
+    this.unit,
+  });
+
+  final String typedQuery;
+  final double? grams;
+  final double? quantity;
+  final String? unit;
+
+  String toJsonString() => jsonEncode({
+        'q': typedQuery,
+        if (grams != null) 'g': grams,
+        if (quantity != null) 'qty': quantity,
+        if (unit != null) 'u': unit,
+      });
+
+  static TypedItemMeta? fromJsonString(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final q = (decoded['q'] ?? '').toString().trim();
+      if (q.isEmpty) return null;
+      return TypedItemMeta(
+        typedQuery: q,
+        grams: (decoded['g'] as num?)?.toDouble(),
+        quantity: (decoded['qty'] as num?)?.toDouble(),
+        unit: decoded['u']?.toString(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class DiaryEntryWithItems {
   const DiaryEntryWithItems({
     required this.entry,
     required this.items,
     this.exercises = const [],
+    this.typedMetaByItemId = const {},
   });
 
   final Entry entry;
   final List<EntryItem> items;
   final List<ExerciseSet> exercises;
+  final Map<int, TypedItemMeta> typedMetaByItemId;
 
   bool get isExercise => entry.entryType == 'exercise';
 
@@ -210,6 +256,7 @@ class PendingFoodDraft {
     this.source,
     this.isAiEstimate = false,
     this.itemStatus = 'ready',
+    this.typedMeta,
   });
 
   final int? foodId;
@@ -228,6 +275,29 @@ class PendingFoodDraft {
   final String? source;
   final bool isAiEstimate;
   final String itemStatus;
+  final TypedItemMeta? typedMeta;
+
+  PendingFoodDraft withTypedMeta(TypedItemMeta? meta) {
+    return PendingFoodDraft(
+      foodId: foodId,
+      name: name,
+      portionLabel: portionLabel,
+      grams: grams,
+      kcal: kcal,
+      protein: protein,
+      carbs: carbs,
+      fat: fat,
+      fiber: fiber,
+      sugar: sugar,
+      sodiumMg: sodiumMg,
+      vitaminsJson: vitaminsJson,
+      mineralsJson: mineralsJson,
+      source: source,
+      isAiEstimate: isAiEstimate,
+      itemStatus: itemStatus,
+      typedMeta: meta,
+    );
+  }
 
   factory PendingFoodDraft.fromFood(
     Food food, {
@@ -406,6 +476,20 @@ class VertigoRepository {
           .get();
     }
     return db.searchFoodsFts(query, limit: limit);
+  }
+
+  /// Batch-loads aliases for [foodIds] in one query so strict saved-food
+  /// matching never runs per-item queries inside loops.
+  Future<Map<int, List<String>>> getAliasesForFoods(List<int> foodIds) async {
+    if (foodIds.isEmpty) return const {};
+    final rows = await (db.select(db.foodAliases)
+          ..where((t) => t.foodId.isIn(foodIds)))
+        .get();
+    final out = <int, List<String>>{};
+    for (final r in rows) {
+      (out[r.foodId] ??= []).add(r.alias);
+    }
+    return out;
   }
 
   Stream<List<Food>> watchSavedFoods() {
@@ -686,7 +770,7 @@ class VertigoRepository {
 
       final now = DateTime.now();
       for (final item in items) {
-        await db.into(db.entryItems).insert(
+        final itemId = await db.into(db.entryItems).insert(
               EntryItemsCompanion.insert(
                 entryId: entryId,
                 foodId: Value(item.foodId),
@@ -707,6 +791,12 @@ class VertigoRepository {
                 itemStatus: Value(item.itemStatus),
               ),
             );
+        if (item.typedMeta != null) {
+          await db.customStatement(
+            'UPDATE entry_items SET typed_query_json = ? WHERE id = ?',
+            [item.typedMeta!.toJsonString(), itemId],
+          );
+        }
         if (item.foodId != null) {
           await (db.update(db.foods)..where((t) => t.id.equals(item.foodId!)))
               .write(FoodsCompanion(lastUsedAt: Value(now)));
@@ -942,6 +1032,11 @@ class VertigoRepository {
             itemStatus: Value(c.itemStatus),
           ),
         );
+        // Once edited by the user, clear any "Search ... instead" typed metadata.
+        await db.customStatement(
+          'UPDATE entry_items SET typed_query_json = NULL WHERE id = ?',
+          [c.originalItem.id],
+        );
       }
 
       // 4. Sync parent entries status & isAiEstimate
@@ -974,6 +1069,89 @@ class VertigoRepository {
     });
   }
 
+  /// Replaces ONLY [originalItem] in place with [replacement] (e.g. from
+  /// "Search instead"), clearing its typed_query_json so the button
+  /// disappears, without touching the old saved food or any other entries.
+  Future<void> replaceLoggedEntryItemWithDraft({
+    required EntryItem originalItem,
+    required PendingFoodDraft replacement,
+  }) async {
+    await db.transaction(() async {
+      await (db.update(db.entryItems)
+            ..where((t) => t.id.equals(originalItem.id)))
+          .write(
+        EntryItemsCompanion(
+          foodId: Value(replacement.foodId),
+          name: Value(replacement.name),
+          portionLabel: Value(replacement.portionLabel),
+          grams: Value(replacement.grams),
+          kcal: Value(replacement.kcal),
+          protein: Value(replacement.protein),
+          carbs: Value(replacement.carbs),
+          fat: Value(replacement.fat),
+          fiber: Value(replacement.fiber),
+          sugar: Value(replacement.sugar),
+          sodiumMg: Value(replacement.sodiumMg),
+          vitaminsJson: Value(replacement.vitaminsJson),
+          mineralsJson: Value(replacement.mineralsJson),
+          source: Value(replacement.source),
+          isAiEstimate: Value(replacement.isAiEstimate),
+          itemStatus: Value(originalItem.itemStatus == 'planned'
+              ? 'planned'
+              : replacement.itemStatus),
+        ),
+      );
+      await db.customStatement(
+        'UPDATE entry_items SET typed_query_json = NULL WHERE id = ?',
+        [originalItem.id],
+      );
+
+      final parent = await (db.select(db.entries)
+            ..where((t) => t.id.equals(originalItem.entryId)))
+          .getSingleOrNull();
+      if (parent != null) {
+        final siblings = await (db.select(db.entryItems)
+              ..where((t) => t.entryId.equals(originalItem.entryId)))
+            .get();
+        final anyAi = siblings.any((it) => it.isAiEstimate);
+        final anyPending = siblings.any((it) => it.itemStatus == 'pending');
+        final nextStatus = parent.status == 'planned'
+            ? 'planned'
+            : (anyPending ? 'pending' : 'ready');
+        await (db.update(db.entries)
+              ..where((t) => t.id.equals(originalItem.entryId)))
+            .write(
+          EntriesCompanion(
+            status: Value(nextStatus),
+            isAiEstimate: Value(anyAi),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+      }
+    });
+  }
+
+  Future<Map<int, TypedItemMeta>> _loadTypedMetaForEntryIds(
+    List<int> entryIds,
+  ) async {
+    if (entryIds.isEmpty) return const {};
+    final placeholders = List.filled(entryIds.length, '?').join(', ');
+    final rows = await db.customSelect(
+      'SELECT id, typed_query_json FROM entry_items WHERE entry_id IN ($placeholders) AND typed_query_json IS NOT NULL',
+      variables: entryIds.map(Variable.withInt).toList(),
+    ).get();
+    final map = <int, TypedItemMeta>{};
+    for (final r in rows) {
+      final meta = TypedItemMeta.fromJsonString(
+        r.readNullable<String>('typed_query_json'),
+      );
+      if (meta != null) {
+        map[r.read<int>('id')] = meta;
+      }
+    }
+    return map;
+  }
+
   Future<void> deleteEntry(int entryId) async {
     await (db.delete(db.entries)..where((t) => t.id.equals(entryId))).go();
   }
@@ -993,6 +1171,7 @@ class VertigoRepository {
     final allEx = await (db.select(db.exerciseSets)
           ..where((t) => t.entryId.isIn(ids)))
         .get();
+    final typedMeta = await _loadTypedMetaForEntryIds(ids);
 
     final itemsByEntry = <int, List<EntryItem>>{};
     for (final it in allItems) {
@@ -1005,11 +1184,18 @@ class VertigoRepository {
 
     return entryRows
         .map(
-          (entry) => DiaryEntryWithItems(
-            entry: entry,
-            items: itemsByEntry[entry.id] ?? const [],
-            exercises: exByEntry[entry.id] ?? const [],
-          ),
+          (entry) {
+            final entryItems = itemsByEntry[entry.id] ?? const [];
+            return DiaryEntryWithItems(
+              entry: entry,
+              items: entryItems,
+              exercises: exByEntry[entry.id] ?? const [],
+              typedMetaByItemId: {
+                for (final it in entryItems)
+                  if (typedMeta.containsKey(it.id)) it.id: typedMeta[it.id]!,
+              },
+            );
+          },
         )
         .toList();
   }
@@ -1393,6 +1579,7 @@ class VertigoRepository {
     final allItems = await (db.select(db.entryItems)
           ..where((t) => t.entryId.isIn(ids)))
         .get();
+    final typedMeta = await _loadTypedMetaForEntryIds(ids);
     final itemsByEntry = <int, List<EntryItem>>{};
     for (final it in allItems) {
       (itemsByEntry[it.entryId] ??= []).add(it);
@@ -1402,7 +1589,16 @@ class VertigoRepository {
     for (final entry in entryRows) {
       final items = itemsByEntry[entry.id];
       if (items != null && items.isNotEmpty) {
-        results.add(DiaryEntryWithItems(entry: entry, items: items));
+        results.add(
+          DiaryEntryWithItems(
+            entry: entry,
+            items: items,
+            typedMetaByItemId: {
+              for (final it in items)
+                if (typedMeta.containsKey(it.id)) it.id: typedMeta[it.id]!,
+            },
+          ),
+        );
       }
     }
     return results;

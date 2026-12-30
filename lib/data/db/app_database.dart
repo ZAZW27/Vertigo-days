@@ -224,6 +224,15 @@ class AppDatabase extends _$AppDatabase {
         'ALTER TABLE day_targets ADD COLUMN auto_generated INTEGER NOT NULL DEFAULT 0',
       );
     }
+    // Non-destructive nullable column on entry_items storing per-item typed query & amount
+    final eiCols = await customSelect('PRAGMA table_info(entry_items)').get();
+    final hasTypedMeta =
+        eiCols.any((r) => r.read<String>('name') == 'typed_query_json');
+    if (!hasTypedMeta) {
+      await customStatement(
+        'ALTER TABLE entry_items ADD COLUMN typed_query_json TEXT',
+      );
+    }
     await customStatement('''
       CREATE TABLE IF NOT EXISTS food_prices (
         food_id INTEGER PRIMARY KEY NOT NULL,

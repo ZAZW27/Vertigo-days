@@ -92,10 +92,35 @@ class FoodLookupService {
     return tokens.every(normalizedName.contains);
   }
 
+  static String normalizeForMatch(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  /// Strict saved-food match: true ONLY if [query] equals [foodName] or one of
+  /// [aliases] after ignoring case, spacing, and punctuation. Extra variant
+  /// words (e.g. "indomie goreng" vs "indomie goreng rendang") return false.
+  static bool isStrongSavedMatch(
+    String query,
+    String foodName, {
+    Iterable<String> aliases = const [],
+  }) {
+    final q = normalizeForMatch(query);
+    if (q.isEmpty) return false;
+    if (q == normalizeForMatch(foodName)) return true;
+    for (final a in aliases) {
+      if (q == normalizeForMatch(a)) return true;
+    }
+    return false;
+  }
+
   static bool isExactProductMatch(String query, String productName) {
-    final q = query.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
-    final p = productName.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
-    return q == p;
+    final q = normalizeForMatch(query);
+    final p = normalizeForMatch(productName);
+    return q.isNotEmpty && q == p;
   }
 
   Future<List<RemoteFoodResult>> searchOpenFoodFactsCandidates(

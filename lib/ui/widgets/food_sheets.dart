@@ -496,6 +496,111 @@ Future<bool?> showVagueFoodSheet(
   );
 }
 
+class SavedMatchChoice {
+  const SavedMatchChoice.food(this.food) : searchInstead = false;
+  const SavedMatchChoice.searchInstead()
+      : food = null,
+        searchInstead = true;
+
+  final Food? food;
+  final bool searchInstead;
+}
+
+/// Shown when saved foods only partially match [query] (never auto-picked).
+/// Lets the user pick one of the saved matches OR tap `Search "<query>" instead`
+/// to skip saved foods and search online -> AI. Cancelling returns `null`.
+Future<SavedMatchChoice?> showSavedMatchChoiceSheet(
+  BuildContext context, {
+  required String query,
+  required List<Food> matches,
+}) {
+  return showModalBottomSheet<SavedMatchChoice>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) => SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          20,
+          16,
+          MediaQuery.of(context).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Closest saved foods',
+              style:
+                  RemahTypography.title.copyWith(color: RemahColors.onSurface),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'No exact saved match for "$query". Pick one below or search online instead.',
+              style: RemahTypography.caption,
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                key: const ValueKey('choice_search_instead_btn'),
+                onPressed: () => Navigator.of(context)
+                    .pop(const SavedMatchChoice.searchInstead()),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: RemahColors.accent,
+                  foregroundColor: RemahColors.text,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: const Icon(Icons.search_rounded, size: 18),
+                label: Text(
+                  'Search "$query" instead',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RemahTypography.bodyStrong.copyWith(
+                    color: RemahColors.text,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: matches.length,
+                separatorBuilder: (_, _) =>
+                    const Divider(color: RemahColors.onSurface14, height: 1),
+                itemBuilder: (context, index) {
+                  final food = matches[index];
+                  final kcalText = food.kcalPer100g != null
+                      ? '${food.kcalPer100g!.round()} kcal / 100 g'
+                      : '- kcal / 100 g';
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(food.name, style: RemahTypography.bodyStrong),
+                    trailing: Text(kcalText, style: RemahTypography.caption),
+                    onTap: () => Navigator.of(context)
+                        .pop(SavedMatchChoice.food(food)),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 /// Screen 11: Searchable variant list bottom sheet.
 Future<Food?> showVariantPickerSheet(
   BuildContext context, {

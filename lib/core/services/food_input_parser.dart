@@ -56,6 +56,13 @@ abstract final class FoodInputParser {
     r'^(.+?)\s+(\d+(?:[.,]\d+)?)$',
   );
 
+  // Words that indicate a trailing number is part of the product name rather
+  // than a quantity (e.g. "teh 2 in 1", "kopi 3 in 1", "mie level 3", "no 1").
+  static final RegExp _nonCountBeforeNumberRegex = RegExp(
+    r'(?:^|\s)(?:in|of|no\.?|#|level|lvl|grade|type|step|stage|ke|plus|x|v)\s*$',
+    caseSensitive: false,
+  );
+
   static final RegExp _slashFractionRegex = RegExp(
     r'(?<!\d)(\d+)\s*/\s*(\d+)(?!\d)',
   );
@@ -193,17 +200,21 @@ abstract final class FoodInputParser {
               : baseQty;
           working = leadMatch.group(2)!.trim();
         } else {
-          // Bare trailing count like "sosis so nice 10" or "telur 3"
+          // Bare trailing count like "sosis so nice 10" or "telur 3",
+          // while preserving product names like "teh 2 in 1", "kopi 3 in 1",
+          // "mie level 3", or "7up".
           final trailMatch = _trailingCountRegex.firstMatch(working.trim());
+          final trailPrefix = trailMatch?.group(1)?.trim() ?? '';
           final trailQty = trailMatch != null
               ? double.tryParse(trailMatch.group(2)!.replaceAll(',', '.'))
               : null;
           if (trailMatch != null &&
               trailQty != null &&
               trailQty >= 0.25 &&
-              trailQty <= 99) {
+              trailQty <= 99 &&
+              !_nonCountBeforeNumberRegex.hasMatch(trailPrefix)) {
             quantity = fraction != null ? trailQty * fraction : trailQty;
-            working = trailMatch.group(1)!.trim();
+            working = trailPrefix;
           } else if (fraction != null) {
             // Fraction of default portion, e.g. "setengah martabak"
             quantity = fraction;
