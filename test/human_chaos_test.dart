@@ -1358,6 +1358,57 @@ void main() {
 
       await tester.runAsync(db.close);
     });
+
+    testWidgets(
+        'Review before saving opens expanded by default and keeps Food name in basic fields',
+        (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      final repo = VertigoRepository(db);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRemahTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () => showReviewRemoteFoodSheet(
+                  ctx,
+                  repo: repo,
+                  result: const RemoteFoodResult(
+                    name: 'Nasi Padang Ayam Goreng',
+                    source: 'gemini',
+                    isAiEstimate: true,
+                    kcalPer100g: 195,
+                    carbsPer100g: 22.0,
+                    proteinPer100g: 9.5,
+                    fatPer100g: 7.8,
+                    defaultPortionLabel: '1 piring',
+                    defaultPortionGrams: 350,
+                  ),
+                ),
+                child: const Text('Open Review'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Review'));
+      await tester.pumpAndSettle();
+
+      // Opened by default: both Food name AND per-100g macros are immediately visible
+      expect(find.widgetWithText(TextField, 'Food name'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'kcal / 100g'), findsOneWidget);
+      expect(find.text('Hide advanced options'), findsOneWidget);
+
+      // Collapsing advanced options hides per-100g macros, while Food name stays in basics!
+      await tester.tap(find.text('Hide advanced options'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'Food name'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'kcal / 100g'), findsNothing);
+
+      await tester.runAsync(db.close);
+    });
   });
 }
 

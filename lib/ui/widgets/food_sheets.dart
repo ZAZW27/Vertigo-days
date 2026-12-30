@@ -1098,7 +1098,7 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
       TextEditingController(text: widget.result.benefitNote ?? '');
   final FoodPricingFormController _pricingC = FoodPricingFormController();
 
-  bool _showAdvanced = false;
+  bool _showAdvanced = true;
   bool _syncing = false;
 
   double get _pieceGrams =>
@@ -1324,10 +1324,12 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
             ),
             const SizedBox(height: 6),
             Text(
-              '${_nameC.text.trim().isEmpty ? widget.result.name : _nameC.text.trim()} · $pieceLabel = ${_fmtNum(_pieceGrams)} g',
+              '$pieceLabel = ${_fmtNum(_pieceGrams)} g',
               style: RemahTypography.caption,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
+            _field('Food name', _nameC, isText: true),
+            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
@@ -1395,7 +1397,7 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
                     Text(
                       _showAdvanced
                           ? 'Hide advanced options'
-                          : 'Advanced options (name & macros / 100g)',
+                          : 'Advanced options (macros / 100g & benefit note)',
                       style: RemahTypography.caption.copyWith(
                         color: RemahColors.accent,
                         fontWeight: FontWeight.w600,
@@ -1406,8 +1408,6 @@ class _ReviewRemoteFoodBodyState extends State<_ReviewRemoteFoodBody> {
               ),
             ),
             if (_showAdvanced) ...[
-              const SizedBox(height: 8),
-              _field('Food name', _nameC, isText: true),
               const SizedBox(height: 8),
               _field('kcal / 100g', _kcalC),
               const SizedBox(height: 8),
